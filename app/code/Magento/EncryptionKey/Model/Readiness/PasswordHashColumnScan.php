@@ -107,9 +107,10 @@ class PasswordHashColumnScan implements ColumnScanInterface
             $detail .= ' ' . $this->outdatedNote;
         }
         if (isset($counts['unversioned'])) {
-            // Encryptor::validateHashVersion() reports these as valid, so no upgrade path touches them.
-            $detail .= ' Hashes not in hash:salt:version form are never upgraded;'
-                . ' only setting a new password replaces them.';
+            // Encryptor::validateHashVersion() reports these as valid, so no upgrade path touches them, and
+            // isValidHash() checks them as an HMAC under the newest key only.
+            $detail .= ' Hashes not in hash:salt:version form are never upgraded, and they stop validating'
+                . ' when bin/magento encryption:key:change adds a key; only setting a new password replaces them.';
         }
 
         return new CheckResult($area, $weak ? CheckStatus::Warn : CheckStatus::Info, $detail);

@@ -14,8 +14,9 @@ use PHPUnit\Framework\TestCase;
 
 class PasswordHashColumnScanTest extends TestCase
 {
-    private const UNVERSIONED_NOTE = ' Hashes not in hash:salt:version form are never upgraded;'
-        . ' only setting a new password replaces them.';
+    private const UNVERSIONED_NOTE = ' Hashes not in hash:salt:version form are never upgraded,'
+        . ' and they stop validating'
+        . ' when bin/magento encryption:key:change adds a key; only setting a new password replaces them.';
 
     /**
      * @param int[] $counts

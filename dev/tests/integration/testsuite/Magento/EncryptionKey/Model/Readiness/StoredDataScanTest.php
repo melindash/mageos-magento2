@@ -211,7 +211,8 @@ class StoredDataScanTest extends TestCase
             '18 hash(es): 1 MD5; 2 SHA-256; 4 unrecognised version; 2 not in hash:salt:version form; '
             . '2 Argon2id with cost parameters below the defaults (not replaced at login); '
             . '2 Argon2id in an older format; 2 legacy hash wrapped in Argon2id. Note. '
-            . 'Hashes not in hash:salt:version form are never upgraded; only setting a new password replaces them.',
+            . 'Hashes not in hash:salt:version form are never upgraded, and they stop validating '
+            . 'when bin/magento encryption:key:change adds a key; only setting a new password replaces them.',
             $result->getDetail()
         );
     }

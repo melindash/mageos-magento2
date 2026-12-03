@@ -21,6 +21,11 @@
             </argument>
         </arguments>
     </type>
+    <type name="Magento\EncryptionKey\Console\Command\ReadinessCheckCommand">
+        <arguments>
+            <argument name="inspectorList" xsi:type="object">Magento\EncryptionKey\Model\Readiness\InspectorList\Proxy</argument>
+        </arguments>
+    </type>
     <virtualType name="Magento\EncryptionKey\Model\Readiness\AdminhtmlStructure" type="Magento\Config\Model\Config\Structure\Proxy">
         <arguments>
             <argument name="instanceName" xsi:type="string">adminhtmlConfigStructure</argument>
