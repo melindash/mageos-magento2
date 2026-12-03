@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace Magento\EncryptionKey\Model\Readiness;
 
 use Magento\Framework\App\ResourceConnection;
+use Magento\Framework\DB\Adapter\AdapterInterface;
 
 /**
  * Counts the values of one table per bucket, for every scanned column in a single pass.
@@ -17,10 +18,10 @@ class TableScanInspector implements InspectorInterface
     /**
      * @param ResourceConnection $resource
      * @param string $tableName
-     * @param ColumnScanInterface[] $columns
+     * @param array $columns A ColumnScanInterface per di.xml item name; a null item removes that column
      * @param string $resourceName
-     * @param string|null $identifierField Integer primary key to read the table in ranges of; null reads it at once
-     * @param int $batchSize Width of one primary key range
+     * @param string|null $identifierField Indexed column to read the table in ranges of; null reads it at once
+     * @param int $batchSize Rows per range
      */
     public function __construct(
         private readonly ResourceConnection $resource,
@@ -37,9 +38,18 @@ class TableScanInspector implements InspectorInterface
      */
     public function inspect(): array
     {
+        if ($this->batchSize < 1) {
+            throw new \InvalidArgumentException('The batch size of a table scan must be at least 1.');
+        }
+        // A null item is how another module's di.xml removes a column.
+        $scans = array_values(array_filter($this->columns, fn (?ColumnScanInterface $scan): bool => $scan !== null));
+        if ($scans === []) {
+            throw new \InvalidArgumentException(
+                sprintf('The table scan of %s has no columns; remove the scan instead.', $this->tableName)
+            );
+        }
         $connection = $this->resource->getConnection($this->resourceName);
         $table = $this->resource->getTableName($this->tableName, $this->resourceName);
-        $scans = array_values($this->columns);
         if (!$connection->isTableExists($table)) {
             return array_map(
                 fn (ColumnScanInterface $scan): CheckResult => new CheckResult(
@@ -60,11 +70,13 @@ class TableScanInspector implements InspectorInterface
             ->group(array_keys($buckets));
 
         $counts = array_fill(0, count($scans), []);
-        foreach ($this->getRanges($table) as $range) {
+        foreach ($this->getRanges($connection, $table) as [$low, $high]) {
             $batch = clone $select;
-            if ($range !== null) {
-                $field = $connection->quoteIdentifier($this->identifierField);
-                $batch->where($field . ' > ?', $range[0])->where($field . ' <= ?', $range[1]);
+            if ($low !== null) {
+                $batch->where($connection->quoteIdentifier($this->identifierField) . ' > ?', $low);
+            }
+            if ($high !== null) {
+                $batch->where($connection->quoteIdentifier($this->identifierField) . ' <= ?', $high);
             }
             foreach ($connection->fetchAll($batch) as $row) {
                 foreach (array_keys($scans) as $index) {
@@ -85,38 +97,65 @@ class TableScanInspector implements InspectorInterface
     }
 
     /**
-     * Split the table into primary key ranges.
+     * Split the table into key ranges of batchSize rows each.
      *
      * One statement over a large table holds its metadata lock for the whole scan, and a waiting ALTER
-     * then blocks every later query on the table. Short statements let DDL run between them. The ranges
-     * are by key value, not row count, because a LIMIT applies after the filter and can scan the whole table.
+     * then blocks every later query on the table. Short statements let DDL run between them. Each upper
+     * bound is read from the index, because ranges of a fixed key width cost one statement per gap in a
+     * table whose keys are sparse.
      *
+     * @param AdapterInterface $connection
      * @param string $table
-     * @return array[] Exclusive lower and inclusive upper bounds; a single null reads the table at once
+     * @return \Generator<int, array{0: int|string|null, 1: int|string|null}> Exclusive lower and inclusive
+     *     upper bound; null leaves that side open
      */
-    private function getRanges(string $table): array
+    private function getRanges(AdapterInterface $connection, string $table): \Generator
     {
         if ($this->identifierField === null) {
-            return [null];
+            yield [null, null];
+
+            return;
         }
-        $connection = $this->resource->getConnection($this->resourceName);
+        $this->assertIdentifierLeadsAnIndex($connection, $table);
+
         $field = $connection->quoteIdentifier($this->identifierField);
-        $bounds = $connection->fetchRow(
-            $connection->select()->from(
-                $table,
-                ['low' => new \Zend_Db_Expr("MIN($field)"), 'high' => new \Zend_Db_Expr("MAX($field)")]
-            )
+        $low = null;
+        do {
+            $probe = $connection->select()
+                ->from($table, [$this->identifierField])
+                ->order($this->identifierField . ' ASC')
+                ->limit(1, $this->batchSize - 1);
+            if ($low !== null) {
+                $probe->where($field . ' > ?', $low);
+            }
+            $high = $connection->fetchOne($probe);
+            // No row that far along: the last range stays open, which also counts rows added during the scan.
+            $high = $high === false || $high === null ? null : $high;
+            yield [$low, $high];
+            $low = $high;
+        } while ($high !== null);
+    }
+
+    /**
+     * Refuse an identifier the ranges cannot be read from an index by.
+     *
+     * Without an index each range, and each lookup of its upper bound, would read the whole table.
+     *
+     * @param AdapterInterface $connection
+     * @param string $table
+     * @return void
+     */
+    private function assertIdentifierLeadsAnIndex(AdapterInterface $connection, string $table): void
+    {
+        foreach ($connection->getIndexList($table) as $index) {
+            $first = (string)(array_values((array)($index['COLUMNS_LIST'] ?? []))[0] ?? '');
+            if (strcasecmp($first, (string)$this->identifierField) === 0) {
+                return;
+            }
+        }
+
+        throw new \InvalidArgumentException(
+            sprintf('%s.%s is not the first column of an index.', $this->tableName, $this->identifierField)
         );
-        if (!isset($bounds['low'], $bounds['high'])) {
-            return [];
-        }
-
-        $ranges = [];
-        $step = max(1, $this->batchSize);
-        for ($low = (int)$bounds['low'] - 1; $low < (int)$bounds['high']; $low += $step) {
-            $ranges[] = [$low, $low + $step];
-        }
-
-        return $ranges;
     }
 }

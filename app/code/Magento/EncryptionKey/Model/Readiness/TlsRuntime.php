@@ -66,6 +66,17 @@ class TlsRuntime
             $info = (string)ob_get_clean();
         }
 
+        return $this->parseOpenSslLibraryVersion($info);
+    }
+
+    /**
+     * Read the library version from the extension's info table, which is text in the CLI and HTML elsewhere.
+     *
+     * @param string $info
+     * @return string|null
+     */
+    public function parseOpenSslLibraryVersion(string $info): ?string
+    {
         return preg_match('/OpenSSL Library Version\s*(?:=>|<\/td>\s*<td[^>]*>)\s*([^\r\n<]+)/', $info, $match)
             ? trim($match[1])
             : null;

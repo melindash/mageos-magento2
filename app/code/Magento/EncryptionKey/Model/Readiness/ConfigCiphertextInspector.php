@@ -29,6 +29,11 @@ class ConfigCiphertextInspector implements InspectorInterface
     private const CIPHERTEXT_SHAPE = '^[0-9]+:[0-3]:([^:]{0,64}:)?[A-Za-z0-9+/]{16,}={0,2}$';
 
     /**
+     * What the config re-encryptor selects, on any path: CoreConfigDataReEncryptor\Handler::PATTERN.
+     */
+    private const RE_ENCRYPTOR_SHAPE = '^[0-9]+:[0-9]+:';
+
+    /**
      * @param ResourceConnection $resource
      * @param DeploymentConfig $deploymentConfig
      * @param Structure $structure
@@ -64,7 +69,8 @@ class ConfigCiphertextInspector implements InspectorInterface
             );
         } else {
             // The config re-encryptor only matches values in key:cipher:data form.
-            $advice = isset($this->reEncryptorList->getReEncryptors()[self::RE_ENCRYPTOR])
+            $hasReEncryptor = isset($this->reEncryptorList->getReEncryptors()[self::RE_ENCRYPTOR]);
+            $advice = $hasReEncryptor
                 ? 'Run bin/magento encryption:data:re-encrypt. It rewrites only values in key:cipher:data form; '
                     . 'save any other value again in the admin or with bin/magento config:set.'
                 : 'No re-encryptor is registered for this table.';
@@ -87,6 +93,20 @@ class ConfigCiphertextInspector implements InspectorInterface
                     'Ciphertext core_config_data.value (other paths, matched by shape)',
                     $orphans,
                     $advice
+                );
+            }
+            $overwritten = $hasReEncryptor ? $this->countOverwrittenValues($connection, $table, $paths) : 0;
+            if ($overwritten > 0) {
+                $results[] = new CheckResult(
+                    'Configuration values bin/magento encryption:data:re-encrypt would overwrite',
+                    CheckStatus::Warn,
+                    sprintf(
+                        '%d value(s) outside the encrypted fields start like key:cipher:data without being '
+                        . 'ciphertext, for example a time such as 10:30:00. bin/magento encryption:data:re-encrypt '
+                        . 'selects values by that shape alone and can replace each with an encrypted empty value. '
+                        . 'Back up core_config_data before running it.',
+                        $overwritten
+                    )
                 );
             }
         }
@@ -169,6 +189,30 @@ class ConfigCiphertextInspector implements InspectorInterface
         }
 
         return array_map('intval', $connection->fetchPairs($select));
+    }
+
+    /**
+     * Count plain values the config re-encryptor would take for ciphertext.
+     *
+     * It decrypts every value of that shape and writes the result back encrypted. A value that is not
+     * ciphertext decrypts to an empty string.
+     *
+     * @param AdapterInterface $connection
+     * @param string $table
+     * @param string[] $paths
+     * @return int
+     */
+    private function countOverwrittenValues(AdapterInterface $connection, string $table, array $paths): int
+    {
+        $select = $connection->select()
+            ->from($table, ['total' => new \Zend_Db_Expr('COUNT(*)')])
+            ->where('value REGEXP ?', self::RE_ENCRYPTOR_SHAPE)
+            ->where('value NOT REGEXP ?', self::CIPHERTEXT_SHAPE);
+        if ($paths !== []) {
+            $select->where('path NOT IN (?)', $paths);
+        }
+
+        return (int)$connection->fetchOne($select);
     }
 
     /**

@@ -30,7 +30,9 @@ class StoredDataScanTest extends TestCase
         '1:3:' . self::DATA,
         '0:3:' . self::DATA,
         '01:3:' . self::DATA,
+        '000000001:3:' . self::DATA,
         '0000000001:3:' . self::DATA,
+        '1:03:' . self::DATA,
         '7:3:' . self::DATA,
         'x:3:' . self::DATA,
         'x1:3:' . self::DATA,
@@ -166,62 +168,114 @@ class StoredDataScanTest extends TestCase
         $this->assertSame('1 value(s), all ChaCha20-Poly1305 under the newest key.', $result->getDetail());
     }
 
-    public function testPasswordHashBuckets(): void
+    public function testSparseKeysCostNoExtraStatements(): void
+    {
+        $table = $this->resource->getTableName('oauth_consumer');
+        $this->connection->delete($table);
+        foreach ([1, 2, 3, 4, 5, 6] as $index) {
+            $this->connection->insert(
+                $table,
+                [
+                    'entity_id' => $index * 100000000,
+                    'name' => 'pq' . $index,
+                    'key' => 'pq' . $index,
+                    // The column has a unique index.
+                    'secret' => '1:3:' . self::DATA . $index,
+                    'callback_url' => '',
+                    'rejected_callback_url' => '',
+                ]
+            );
+        }
+        $profiler = $this->connection->getProfiler();
+        $profiler->clear();
+        $profiler->setEnabled(true);
+        try {
+            $result = $this->createTableScan('oauth_consumer', 'entity_id', [$this->createCiphertextScan('secret')])
+                ->inspect()[0];
+            $statements = $profiler->getTotalNumQueries();
+        } finally {
+            $profiler->setEnabled(false);
+        }
+
+        $this->assertSame('6 value(s), all ChaCha20-Poly1305 under the newest key.', $result->getDetail());
+        // Two ranges of four rows: a lookup and a scan each, plus the table and index checks.
+        $this->assertLessThan(12, $statements);
+    }
+
+    public function testPasswordHashSqlBucketsRowByRow(): void
     {
         $table = $this->resource->getTableName('admin_passwords');
         $userId = (int)$this->connection->fetchOne(
             $this->connection->select()->from($this->resource->getTableName('admin_user'), ['MIN(user_id)'])
         );
         $this->connection->delete($table);
-        $hashes = [
-            'h:salt:3_32_2_67108864',
-            'h:salt:3_32_2_67108864',
+        $expected = [
+            'h:salt:3_32_2_67108864' => 'current',
             // Higher costs than the defaults are still current.
-            'h:salt:3_32_4_1073741824',
-            'h:salt:1:3_32_2_67108864',
-            'h:salt:0:1:3_32_2_67108864',
-            'h:salt:3_32_1_67108864',
-            'h:salt:3_32_2_8192',
-            'h:salt:2',
-            'h:salt:1:2',
-            'h:salt:3',
-            'h:salt:1',
-            'h:salt:0:1',
-            'h:salt:0',
-            'h:salt:x',
-            'h:salt:1 ',
-            'h:salt:3_32_2',
-            'h:salt',
-            'bareunsaltedhash',
+            'h:salt:3_32_4_1073741824' => 'current',
+            'h:salt:3_16_2_67108864' => 'current',
+            // Core's pattern and its integer casts accept one trailing newline, so this hash verifies.
+            "h:salt:3_32_2_67108864\n" => 'current',
+            'h:salt:1:3_32_2_67108864' => 'chained',
+            'h:salt:0:1:3_32_2_67108864' => 'chained',
+            'h:salt:1:2:3_32_2_67108864' => 'chained',
+            'h:salt:7:3_32_2_67108864' => 'other',
+            'h:salt:3_32_2_67108864:3_32_2_67108864' => 'other',
+            'h:salt:3_32_1_67108864' => 'argon2id_weak',
+            'h:salt:3_32_2_8192' => 'argon2id_weak',
+            'h:salt:1:3_32_1_67108864' => 'argon2id_weak',
+            'h:salt:3_0_2_67108864' => 'argon2id_invalid',
+            'h:salt:3_15_2_67108864' => 'argon2id_invalid',
+            'h:salt:3_32_0_67108864' => 'argon2id_invalid',
+            'h:salt:3_32_4294967296_67108864' => 'argon2id_invalid',
+            'h:salt:3_32_2_8191' => 'argon2id_invalid',
+            'h:salt:1:3_0_2_67108864' => 'argon2id_invalid',
+            'h:salt:3_32_99999999999_67108864' => 'other',
+            'h:salt:3_32_2_99999999999999999999' => 'other',
+            'h:salt:3_32_2' => 'other',
+            'h:salt:3' => 'other',
+            'h:salt:x' => 'other',
+            'h:salt:1 ' => 'other',
+            'h:salt:2' => 'argon2id_old',
+            'h:salt:1:2' => 'argon2id_old',
+            'h:salt:1' => 'sha256',
+            'h:salt:0:1' => 'sha256',
+            'h:salt:0' => 'md5',
+            'h:salt' => 'unverifiable',
+            'bareunsaltedhash' => 'unversioned',
+            '' => 'none',
         ];
-        foreach ($hashes as $hash) {
-            $this->connection->insert($table, ['user_id' => $userId, 'password_hash' => $hash]);
+        foreach (array_keys($expected) as $hash) {
+            $this->connection->insert($table, ['user_id' => $userId, 'password_hash' => (string)$hash]);
         }
-        $this->connection->insert($table, ['user_id' => $userId, 'password_hash' => '']);
-
         $scan = Bootstrap::getObjectManager()->create(
             PasswordHashColumnScan::class,
             ['column' => 'password_hash', 'outdatedNote' => 'Note.']
         );
-        $result = $this->createTableScan('admin_passwords', 'password_id', [$scan])->inspect()[0];
 
-        $this->assertSame('Password hashes admin_passwords.password_hash', $result->getArea());
-        $this->assertSame(CheckStatus::Warn, $result->getStatus());
-        $this->assertSame(
-            '18 hash(es): 1 MD5; 2 SHA-256; 4 unrecognised version; 2 not in hash:salt:version form; '
-            . '2 Argon2id with cost parameters below the defaults (not replaced at login); '
-            . '2 Argon2id in an older format; 2 legacy hash wrapped in Argon2id. Note. '
-            . 'Hashes not in hash:salt:version form are never upgraded, and they stop validating '
-            . 'when bin/magento encryption:key:change adds a key; only setting a new password replaces them.',
-            $result->getDetail()
+        $actual = $this->connection->fetchPairs(
+            $this->connection->select()->from(
+                $table,
+                ['password_hash', 'bucket' => new \Zend_Db_Expr($scan->getBucketExpression($this->connection))]
+            )
         );
+        ksort($expected);
+        ksort($actual);
+        $this->assertSame($expected, $actual);
+
+        $counts = array_count_values($expected);
+        unset($counts['none']);
+        $result = $this->createTableScan('admin_passwords', 'password_id', [$scan])->inspect()[0];
+        $this->assertSame($scan->summarise('admin_passwords', $counts)->toArray(), $result->toArray());
+        $this->assertSame(CheckStatus::Warn, $result->getStatus());
+        $this->assertStringStartsWith('31 hash(es): 1 MD5; 2 SHA-256; 8 unrecognised version; ', $result->getDetail());
     }
 
     public function testConfigValuesAreFoundByEncryptedPath(): void
     {
         $table = $this->resource->getTableName('core_config_data');
-        $this->connection->delete($table, ['value LIKE ?' => '%:%']);
-        $this->connection->delete($table, ['path = ?' => 'paypal/wpp/api_password']);
+        // Rows another suite left behind would change the counts; the transaction puts them back.
+        $this->connection->delete($table);
         $rows = [
             // An encrypted field: legacy values with no version prefix must be counted.
             ['paypal/wpp/api_password', 9901, 'legacyvaluewithoutcolons'],
@@ -257,6 +311,11 @@ class StoredDataScanTest extends TestCase
         $this->assertStringStartsWith(
             '2 value(s): 2 Rijndael-256. ',
             $details['Ciphertext core_config_data.value (other paths, matched by shape)']
+        );
+        // The five rows the re-encryptor's pattern selects that are not ciphertext.
+        $this->assertStringStartsWith(
+            '5 value(s) outside the encrypted fields start like key:cipher:data without being ciphertext',
+            $details['Configuration values bin/magento encryption:data:re-encrypt would overwrite']
         );
     }
 
@@ -297,9 +356,48 @@ class StoredDataScanTest extends TestCase
                 [
                     'Ciphertext core_config_data.value (other paths, matched by shape)',
                     'Ciphertext env.php system configuration',
+                    'Configuration values bin/magento encryption:data:re-encrypt would overwrite',
                 ]
             ))
         );
+    }
+
+    /**
+     * The scanned tables are empty on a clean install, so each statement is also run on its own here.
+     *
+     * @param string $inspector
+     * @param int $columns
+     * @return void
+     */
+    #[DataProvider('tableInspectorProvider')]
+    public function testTableScanStatementIsValid(string $inspector, int $columns): void
+    {
+        $results = Bootstrap::getObjectManager()
+            ->create('Magento\\EncryptionKey\\Model\\Readiness\\' . $inspector, ['identifierField' => null])
+            ->inspect();
+
+        $this->assertCount($columns, $results);
+        foreach ($results as $result) {
+            $this->assertStringNotContainsString('not found', $result->getDetail());
+        }
+    }
+
+    /**
+     * @return array
+     */
+    public static function tableInspectorProvider(): array
+    {
+        return [
+            ['SalesOrderPaymentInspector', 1],
+            ['QuotePaymentInspector', 2],
+            ['OauthConsumerInspector', 1],
+            ['OauthTokenInspector', 1],
+            ['PaypalCertInspector', 1],
+            ['CustomerEntityInspector', 2],
+            ['AdminUserInspector', 2],
+            ['AdminPasswordsInspector', 1],
+            ['QuoteInspector', 1],
+        ];
     }
 
     public function testReEncryptorsTheAdviceNamesAreRegistered(): void

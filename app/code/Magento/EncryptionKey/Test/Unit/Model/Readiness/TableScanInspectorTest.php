@@ -12,26 +12,22 @@ use Magento\EncryptionKey\Model\Readiness\CheckStatus;
 use Magento\EncryptionKey\Model\Readiness\ColumnScanInterface;
 use Magento\EncryptionKey\Model\Readiness\TableScanInspector;
 use Magento\Framework\App\ResourceConnection;
-use Magento\Framework\DB\Adapter\AdapterInterface;
+use Magento\Framework\DB\Adapter\Pdo\Mysql;
 use Magento\Framework\DB\Select;
+use Magento\Framework\DB\Select\SelectRenderer;
 use PHPUnit\Framework\TestCase;
 
 class TableScanInspectorTest extends TestCase
 {
     /**
-     * @var array Conditions passed to Select::where(), one list per select
+     * @var array WHERE part of each scan statement, as it was when the statement ran
      */
-    private array $wheres = [];
+    private array $scans = [];
 
     /**
-     * @var string[] Tables passed to Select::from()
+     * @var array WHERE, ORDER, count and offset of each statement that looked up an upper bound
      */
-    private array $tables = [];
-
-    /**
-     * @var int[] Object ids of the selects that were run
-     */
-    private array $executed = [];
+    private array $probes = [];
 
     public function testEveryColumnIsCountedInOnePassPerRange(): void
     {
@@ -43,7 +39,7 @@ class TableScanInspectorTest extends TestCase
             [['bucket_0' => 'a', 'bucket_1' => 'none', 'total' => '4']],
             [],
         ];
-        $results = $this->createInspector(['low' => '5', 'high' => '25'], $batches, 'entity_id', 10)->inspect();
+        $results = $this->createInspector(['14', '900000', false], $batches, 'entity_id', 10)->inspect();
 
         $this->assertSame(
             [
@@ -52,43 +48,48 @@ class TableScanInspectorTest extends TestCase
             ],
             array_map(fn (CheckResult $result): array => $result->toArray(), $results)
         );
-        // Select 0 is the scan, whose clones report here; select 1 reads the key bounds.
+        // Each statement holds its own range only, and the last one is open so late rows are counted.
         $this->assertSame(
             [
-                [
-                    ['entity_id > ?', 4], ['entity_id <= ?', 14],
-                    ['entity_id > ?', 14], ['entity_id <= ?', 24],
-                    ['entity_id > ?', 24], ['entity_id <= ?', 34],
-                ],
-                [],
+                ["(`entity_id` <= '14')"],
+                ["(`entity_id` > '14')", "AND (`entity_id` <= '900000')"],
+                ["(`entity_id` > '900000')"],
             ],
-            $this->wheres
+            $this->scans
         );
-        // Each range ran on its own copy, so the conditions of one range never reach the next.
-        $this->assertCount(3, array_unique($this->executed));
-        $this->assertSame(['pfx_orders'], array_unique($this->tables));
+        // The bounds come from the index, batchSize rows apart, so a gap in the keys costs no statement.
+        $order = [['entity_id', 'ASC']];
+        $this->assertSame(
+            [
+                [[], $order, 1, 9],
+                [["(`entity_id` > '14')"], $order, 1, 9],
+                [["(`entity_id` > '900000')"], $order, 1, 9],
+            ],
+            $this->probes
+        );
     }
 
     public function testWithoutIdentifierTheTableIsReadAtOnce(): void
     {
-        $results = $this->createInspector(null, [[['bucket_0' => 'a', 'bucket_1' => 'x', 'total' => 1]]])->inspect();
+        $results = $this->createInspector([], [[['bucket_0' => 'a', 'bucket_1' => 'x', 'total' => 1]]])->inspect();
 
         $this->assertSame('{"a":1}', $results[0]->getDetail());
-        $this->assertSame([[]], $this->wheres);
-        $this->assertCount(1, $this->executed);
+        $this->assertSame([[]], $this->scans);
+        $this->assertSame([], $this->probes);
     }
 
-    public function testEmptyTableRunsNoScan(): void
+    public function testEmptyTableStillRunsTheStatement(): void
     {
-        $results = $this->createInspector(['low' => null, 'high' => null], [], 'entity_id')->inspect();
+        $results = $this->createInspector([false], [[]], 'entity_id')->inspect();
 
         $this->assertSame(['[]', '[]'], array_map(fn (CheckResult $result): string => $result->getDetail(), $results));
-        $this->assertSame([], $this->executed);
+        // A mistyped column must fail on an empty table too.
+        $this->assertSame([[]], $this->scans);
     }
 
     public function testMissingTableIsReportedPerColumn(): void
     {
-        $results = $this->createInspector(null, [], 'entity_id', 10, false)->inspect();
+        $results = $this->createInspector([], [], 'entity_id', 10, false)->inspect();
 
         $this->assertSame(
             [
@@ -97,81 +98,116 @@ class TableScanInspectorTest extends TestCase
             ],
             array_map(fn (CheckResult $result): array => $result->toArray(), $results)
         );
-        $this->assertSame([], $this->wheres);
+        $this->assertSame([], $this->scans);
+    }
+
+    public function testRemovedColumnIsSkipped(): void
+    {
+        $columns = ['one' => $this->createScan('first'), 'gone' => null];
+        $results = $this->createInspector([], [[['bucket_0' => 'a', 'total' => 1]]], null, 10, true, $columns)
+            ->inspect();
+
+        $this->assertSame(['{"a":1}'], array_map(fn (CheckResult $result): string => $result->getDetail(), $results));
+    }
+
+    public function testScanWithoutColumnsIsRefused(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('The table scan of orders has no columns; remove the scan instead.');
+
+        $this->createInspector([], [], null, 10, true, ['gone' => null], false)->inspect();
+    }
+
+    public function testBatchSizeBelowOneIsRefused(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('The batch size of a table scan must be at least 1.');
+
+        $this->createInspector([], [], 'entity_id', 0, true, null, false)->inspect();
+    }
+
+    public function testIdentifierMustLeadAnIndex(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('orders.parent_id is not the first column of an index.');
+
+        $this->createInspector([], [], 'parent_id')->inspect();
     }
 
     /**
-     * @param array|null $bounds Row the key-bounds query returns
+     * @param array $bounds Upper bounds the lookups return, in order
      * @param array $batches Rows per scan statement
      * @param string|null $identifierField
      * @param int $batchSize
      * @param bool $tableExists
+     * @param array|null $columns
+     * @param bool $reachesDatabase
      * @return TableScanInspector
      */
     private function createInspector(
-        ?array $bounds,
+        array $bounds,
         array $batches,
         ?string $identifierField = null,
         int $batchSize = 20000,
-        bool $tableExists = true
+        bool $tableExists = true,
+        ?array $columns = null,
+        bool $reachesDatabase = true
     ): TableScanInspector {
-        $this->wheres = [];
-        $this->tables = [];
-        $this->executed = [];
-        $connection = $this->createStub(AdapterInterface::class);
+        $this->scans = [];
+        $this->probes = [];
+        $connection = $this->createStub(Mysql::class);
         $connection->method('isTableExists')->willReturnCallback(
             fn (string $table): bool => $tableExists && $table === 'pfx_orders'
         );
-        $connection->method('quoteIdentifier')->willReturnArgument(0);
-        $connection->method('select')->willReturnCallback(fn (): Select => $this->createSelect());
-        $connection->method('fetchRow')->willReturn($bounds);
-        $batch = 0;
-        $connection->method('fetchAll')->willReturnCallback(
-            function (Select $select) use (&$batch, $batches): array {
-                $this->executed[] = spl_object_id($select);
+        $connection->method('quoteIdentifier')->willReturnCallback(fn (string $name): string => '`' . $name . '`');
+        $connection->method('quoteInto')->willReturnCallback(
+            fn (string $text, $value): string => str_replace('?', "'" . $value . "'", $text)
+        );
+        $connection->method('getIndexList')->willReturn([
+            'PRIMARY' => ['COLUMNS_LIST' => ['entity_id']],
+            'ORDERS_STORE_ID_PARENT_ID' => ['COLUMNS_LIST' => ['store_id', 'parent_id']],
+        ]);
+        $renderer = $this->createStub(SelectRenderer::class);
+        $connection->method('select')->willReturnCallback(fn (): Select => new Select($connection, $renderer));
+        $connection->method('fetchOne')->willReturnCallback(
+            function (Select $select) use (&$bounds) {
+                $this->assertSame(['pfx_orders'], array_column($select->getPart(Select::FROM), 'tableName'));
+                $this->probes[] = [
+                    $select->getPart(Select::WHERE),
+                    $select->getPart(Select::ORDER),
+                    $select->getPart(Select::LIMIT_COUNT),
+                    $select->getPart(Select::LIMIT_OFFSET),
+                ];
 
-                return $batches[$batch++];
+                return array_shift($bounds);
+            }
+        );
+        $connection->method('fetchAll')->willReturnCallback(
+            function (Select $select) use (&$batches): array {
+                $this->assertSame(['pfx_orders'], array_column($select->getPart(Select::FROM), 'tableName'));
+                $this->scans[] = $select->getPart(Select::WHERE);
+
+                return array_shift($batches);
             }
         );
         $resource = $this->createMock(ResourceConnection::class);
-        $resource->expects($this->atLeastOnce())->method('getConnection')->with('sales')->willReturn($connection);
-        $resource->expects($this->once())->method('getTableName')->with('orders', 'sales')->willReturn('pfx_orders');
+        $resource->expects($reachesDatabase ? $this->once() : $this->never())
+            ->method('getConnection')
+            ->with('sales')
+            ->willReturn($connection);
+        $resource->expects($reachesDatabase ? $this->once() : $this->never())
+            ->method('getTableName')
+            ->with('orders', 'sales')
+            ->willReturn('pfx_orders');
 
         return new TableScanInspector(
             $resource,
             'orders',
-            ['one' => $this->createScan('first'), 'two' => $this->createScan('second')],
+            $columns ?? ['one' => $this->createScan('first'), 'two' => $this->createScan('second')],
             'sales',
             $identifierField,
             $batchSize
         );
-    }
-
-    /**
-     * @return Select
-     */
-    private function createSelect(): Select
-    {
-        $index = count($this->wheres);
-        $this->wheres[$index] = [];
-        $select = $this->createStub(Select::class);
-        $select->method('group')->willReturnSelf();
-        $select->method('from')->willReturnCallback(
-            function (string $table) use ($select): Select {
-                $this->tables[] = $table;
-
-                return $select;
-            }
-        );
-        $select->method('where')->willReturnCallback(
-            function (string $condition, $value = null) use ($select, $index): Select {
-                $this->wheres[$index][] = [$condition, $value];
-
-                return $select;
-            }
-        );
-
-        return $select;
     }
 
     /**

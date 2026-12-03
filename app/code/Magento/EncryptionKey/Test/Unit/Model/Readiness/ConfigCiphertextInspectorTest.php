@@ -66,9 +66,42 @@ class ConfigCiphertextInspectorTest extends TestCase
             'Could not list the encrypted configuration fields; result unknown.',
             $results[0]->getDetail()
         );
-        // Only the shape query ran, and with no path list to exclude.
-        $this->assertSame([], array_filter($this->wheres[0], fn (array $where): bool => $where[1] === []));
-        $this->assertSame([], $this->wheres[1]);
+        // Only the shape queries ran, and with no path list to exclude.
+        $conditions = array_column(array_merge(...$this->wheres), 0);
+        $this->assertNotContains('path IN (?)', $conditions);
+        $this->assertNotContains('path NOT IN (?)', $conditions);
+    }
+
+    public function testPlainValuesTheReEncryptorWouldOverwriteAreReported(): void
+    {
+        $results = $this->inspect([[], []], [], self::ENCRYPTED, true, null, 3);
+
+        $this->assertCount(2, $results);
+        $this->assertSame(
+            'Configuration values bin/magento encryption:data:re-encrypt would overwrite',
+            $results[1]->getArea()
+        );
+        $this->assertSame(CheckStatus::Warn, $results[1]->getStatus());
+        $this->assertStringStartsWith(
+            '3 value(s) outside the encrypted fields start like key:cipher:data without being ciphertext',
+            $results[1]->getDetail()
+        );
+        $this->assertSame(
+            [
+                ['value REGEXP ?', '^[0-9]+:[0-9]+:'],
+                ['value NOT REGEXP ?', '^[0-9]+:[0-3]:([^:]{0,64}:)?[A-Za-z0-9+/]{16,}={0,2}$'],
+                ['path NOT IN (?)', ['payment/gateway/password', 'carriers/mapped/key']],
+            ],
+            $this->wheres[2]
+        );
+    }
+
+    public function testWithoutReEncryptorNothingWouldBeOverwritten(): void
+    {
+        $results = $this->inspect([[], []], [], self::ENCRYPTED, true, [], 3);
+
+        $this->assertCount(1, $results);
+        $this->assertSame([], $this->wheres[2]);
     }
 
     public function testCiphertextAtOtherPathsGetsItsOwnRow(): void
@@ -134,6 +167,7 @@ class ConfigCiphertextInspectorTest extends TestCase
      * @param string[] $encryptedPaths Structure paths of the encrypted fields
      * @param bool $tableExists
      * @param string[]|null $reEncryptors Names of the registered re-encryptors
+     * @param int $overwritten Result of the count of plain values the re-encryptor would select
      * @return CheckResult[]
      */
     private function inspect(
@@ -141,14 +175,15 @@ class ConfigCiphertextInspectorTest extends TestCase
         array $lockedConfig,
         array $encryptedPaths = self::ENCRYPTED,
         bool $tableExists = true,
-        ?array $reEncryptors = null
+        ?array $reEncryptors = null,
+        int $overwritten = 0
     ): array {
         $select = $this->createStub(Select::class);
         foreach (['from', 'group', 'order'] as $method) {
             $select->method($method)->willReturnSelf();
         }
         $query = 0;
-        $this->wheres = [[], []];
+        $this->wheres = [[], [], []];
         $select->method('where')->willReturnCallback(
             function (string $condition, $value = null) use (&$query, $select) {
                 $this->wheres[$query][] = [$condition, $value];
@@ -163,6 +198,13 @@ class ConfigCiphertextInspectorTest extends TestCase
         $connection->method('fetchPairs')->willReturnCallback(
             function () use (&$query, $queryResults): array {
                 return $queryResults[$query++];
+            }
+        );
+        $connection->method('fetchOne')->willReturnCallback(
+            function () use (&$query, $overwritten): string {
+                $query++;
+
+                return (string)$overwritten;
             }
         );
         $resource = $this->createStub(ResourceConnection::class);

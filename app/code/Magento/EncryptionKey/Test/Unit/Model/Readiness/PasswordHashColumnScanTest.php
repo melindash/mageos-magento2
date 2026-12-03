@@ -14,9 +14,8 @@ use PHPUnit\Framework\TestCase;
 
 class PasswordHashColumnScanTest extends TestCase
 {
-    private const UNVERSIONED_NOTE = ' Hashes not in hash:salt:version form are never upgraded,'
-        . ' and they stop validating'
-        . ' when bin/magento encryption:key:change adds a key; only setting a new password replaces them.';
+    private const UNVERSIONED_NOTE = ' Bare hashes are never upgraded, and they stop validating when'
+        . ' bin/magento encryption:key:change adds a key; only setting a new password replaces them.';
 
     /**
      * @param int[] $counts
@@ -67,7 +66,20 @@ class PasswordHashColumnScanTest extends TestCase
                 ['unversioned' => 2, 'other' => 1],
                 'Note.',
                 $warn,
-                '3 hash(es): 1 unrecognised version; 2 not in hash:salt:version form. Note.' . self::UNVERSIONED_NOTE,
+                '3 hash(es): 1 unrecognised version; 2 a bare hash without salt or version. Note.'
+                . self::UNVERSIONED_NOTE,
+            ],
+            'hash and salt only' => [
+                ['current' => 1, 'unverifiable' => 2],
+                '',
+                $warn,
+                '3 hash(es): 2 in hash:salt form without a version (core cannot validate these).',
+            ],
+            'rejected argon2id parameters' => [
+                ['argon2id_invalid' => 1],
+                '',
+                $warn,
+                '1 hash(es): 1 Argon2id with parameters libsodium rejects (core checks these as a plain HMAC).',
             ],
             'bucket this check does not know' => [
                 ['current' => 1, 'surprise' => 2],

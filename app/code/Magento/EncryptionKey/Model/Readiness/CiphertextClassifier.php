@@ -23,7 +23,8 @@ class CiphertextClassifier
     public const CIPHER_UNVERSIONED = 'unversioned';
     public const CIPHER_OTHER = 'other';
 
-    private const CIPHER_MARKERS = ['0', '1', '2', '3'];
+    // The current cipher first: the SQL tests them in this order and nearly every row is current.
+    private const CIPHER_MARKERS = ['3', '0', '1', '2'];
 
     private const CIPHER_LABELS = [
         Encryptor::CIPHER_BLOWFISH => 'Blowfish',

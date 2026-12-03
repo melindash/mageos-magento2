@@ -53,7 +53,7 @@ class ReadinessCheckCommandTest extends TestCase
         $dataInspector->expects($this->never())->method('inspect');
         $tester = $this->createTester(
             ['keys' => $this->inspector(new CheckResult('Keys', CheckStatus::Pass, 'Fine.'))],
-            ['admin_user.password' => $dataInspector, 'oauth_token.secret' => $dataInspector]
+            ['admin_user.password' => $dataInspector, 'quote' => null, 'oauth_token.secret' => $dataInspector]
         );
 
         $this->assertSame(Cli::RETURN_SUCCESS, $tester->execute(['--skip-data' => true, '--format' => 'json']));
@@ -122,7 +122,7 @@ class ReadinessCheckCommandTest extends TestCase
     {
         $tester = $this->createTester(
             ['jwt' => $this->inspector(
-                new CheckResult('JWT', CheckStatus::Info, "<error>bad</error> \e[31mred\x07 is unknown.")
+                new CheckResult('JWT', CheckStatus::Info, "<error>bad</error> \e[31mred\x07 \u{9B}31mcsi is unknown.")
             )],
             []
         );
@@ -133,6 +133,34 @@ class ReadinessCheckCommandTest extends TestCase
         $this->assertStringContainsString('<error>bad</error>', $display);
         $this->assertStringNotContainsString("\e[31mred", $display);
         $this->assertStringNotContainsString("\x07", $display);
+        $this->assertStringNotContainsString("\u{9B}", $display);
+        $this->assertMatchesRegularExpression('/INFO\s+\|\s+JWT/', $display);
+    }
+
+    public function testTableOutputSurvivesInvalidUtf8(): void
+    {
+        $tester = $this->createTester(
+            ['tls' => $this->inspector(new CheckResult('TLS', CheckStatus::Pass, "OpenSSL \xB1 3.5\e[0m"))],
+            []
+        );
+
+        $tester->execute([]);
+
+        $this->assertStringContainsString('OpenSSL ? 3.5 [0m', $tester->getDisplay());
+    }
+
+    public function testInspectorResultWithStringKeysIsAccepted(): void
+    {
+        $inspector = $this->createStub(InspectorInterface::class);
+        $inspector->method('inspect')->willReturn(['row' => new CheckResult('Keys', CheckStatus::Pass, 'Fine.')]);
+        $tester = $this->createTester(['keys' => $inspector], []);
+
+        $tester->execute(['--format' => 'json']);
+
+        $this->assertSame(
+            [['area' => 'Keys', 'status' => 'pass', 'detail' => 'Fine.']],
+            json_decode($tester->getDisplay(), true)
+        );
     }
 
     public function testJsonKeepsDetailVerbatim(): void

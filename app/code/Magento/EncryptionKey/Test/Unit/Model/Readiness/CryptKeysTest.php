@@ -40,7 +40,9 @@ class CryptKeysTest extends TestCase
      */
     public static function keyProvider(): array
     {
-        $strong = 'base64' . base64_encode(str_repeat("\xF1", 32));
+        // Fixed bytes that look random: 32 of them, mostly non-printable, nearly all distinct.
+        $random = hash('sha256', 'crypt key fixture', true);
+        $strong = 'base64' . base64_encode($random);
         $legacy = str_repeat('a', 32);
 
         return [
@@ -53,6 +55,21 @@ class CryptKeysTest extends TestCase
             'prefixed but 16 bytes' => ['base64' . base64_encode(str_repeat("\xF1", 16)), [false], 0, false],
             'prefixed legacy key' => ['base64' . base64_encode($legacy), [false], 0, false],
             'prefixed but not base64' => ['base64!!!!', [false], 0, false],
+            'stray character in the base64' => [
+                'base64' . substr_replace(base64_encode($random), '!', 8, 0),
+                [false],
+                0,
+                false,
+            ],
+            'prefixed but 48 bytes' => ['base64' . base64_encode($random . substr($random, 0, 16)), [false], 0, false],
+            'one repeated byte' => ['base64' . base64_encode(str_repeat("\xF1", 32)), [false], 0, false],
+            'zero bytes' => ['base64' . base64_encode(str_repeat("\x00", 32)), [false], 0, false],
+            'text with one control character' => [
+                'base64' . base64_encode('abcdefghijklmnopqrstuvwxyz01234' . "\n"),
+                [false],
+                0,
+                false,
+            ],
         ];
     }
 }

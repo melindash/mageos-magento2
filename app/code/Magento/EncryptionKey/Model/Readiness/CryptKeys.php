@@ -15,6 +15,9 @@ use Magento\Framework\Config\ConfigOptionsListConstants;
  */
 class CryptKeys
 {
+    private const MIN_NON_PRINTABLE_BYTES = 6;
+    private const MIN_DISTINCT_BYTES = 16;
+
     /**
      * @param DeploymentConfig $deploymentConfig
      */
@@ -24,7 +27,7 @@ class CryptKeys
     }
 
     /**
-     * Report, per key version, whether the key is a base64-prefixed 256-bit random key.
+     * Report, per key version, whether the key has the format of a base64-prefixed 256-bit random key.
      *
      * @return bool[] key version => strong
      */
@@ -51,7 +54,7 @@ class CryptKeys
     }
 
     /**
-     * Check whether the newest key is a base64-prefixed 256-bit random key.
+     * Check whether the newest key has the format of a base64-prefixed 256-bit random key.
      *
      * @return bool
      */
@@ -68,6 +71,7 @@ class CryptKeys
      * A key without the prefix is 32 printable characters used as raw key bytes, so it carries less
      * than 256 bits of entropy (128 when it is the hex string older installers generated). The key
      * validator accepts any base64 after the prefix, so such a key can also arrive wrapped in it.
+     * Randomness cannot be proven from the bytes; this only rules out keys that are plainly not random.
      *
      * @param string $key
      * @return bool
@@ -85,7 +89,12 @@ class CryptKeys
             return false;
         }
 
-        // 32 random bytes are all printable with a probability near 2e-14.
-        return !ctype_print($decoded);
+        // 32 random bytes have about 20 non-printable and 30 distinct ones. Fewer than these limits has a
+        // probability below 1e-7, but describes text, padding and repeated bytes.
+        $bytes = str_split($decoded);
+        $nonPrintable = count(array_filter($bytes, fn (string $byte): bool => !ctype_print($byte)));
+
+        return $nonPrintable >= self::MIN_NON_PRINTABLE_BYTES
+            && count(array_unique($bytes)) >= self::MIN_DISTINCT_BYTES;
     }
 }

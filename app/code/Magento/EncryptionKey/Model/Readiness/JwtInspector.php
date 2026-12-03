@@ -54,7 +54,12 @@ class JwtInspector implements InspectorInterface
             return [new CheckResult(self::AREA, CheckStatus::Info, 'Not configured.')];
         }
         if (strtolower($algorithm) === 'none') {
-            return [new CheckResult(self::AREA, CheckStatus::Warn, 'Tokens are unsigned ("none").')];
+            return [new CheckResult(
+                self::AREA,
+                CheckStatus::Warn,
+                '"none" means unsigned tokens. Core cannot build a token key for it, so core issues no tokens; '
+                . 'custom code that does would issue them unsigned.'
+            )];
         }
         if (preg_match(self::PUBLIC_KEY, $algorithm)) {
             return [new CheckResult(
@@ -111,11 +116,12 @@ class JwtInspector implements InspectorInterface
      */
     private function inspectContentEncryption(): array
     {
-        $algorithm = trim((string)$this->scopeConfig->getValue('webapi/jwtauth/jwe_alg'));
-        if (preg_match('/^A256(GCM|CBC-HS512)$/', $algorithm)) {
+        // Not trimmed, for the same reason as jwt_alg.
+        $algorithm = (string)$this->scopeConfig->getValue('webapi/jwtauth/jwe_alg');
+        if (preg_match('/^A256(GCM|CBC-HS512)$/D', $algorithm)) {
             return [new CheckResult(self::AREA_CONTENT, CheckStatus::Pass, $algorithm . ' uses a 256-bit key.')];
         }
-        if (preg_match('/^A(128|192)(GCM|CBC-HS(256|384))$/', $algorithm)) {
+        if (preg_match('/^A(128|192)(GCM|CBC-HS(256|384))$/D', $algorithm)) {
             return [new CheckResult(
                 self::AREA_CONTENT,
                 CheckStatus::Info,
@@ -126,7 +132,7 @@ class JwtInspector implements InspectorInterface
         return [new CheckResult(
             self::AREA_CONTENT,
             CheckStatus::Info,
-            ($algorithm === '' ? 'Not configured' : $algorithm . ' is not an algorithm this check knows') . '.'
+            $algorithm === '' ? 'Not configured.' : '"' . $algorithm . '" is not an algorithm this check knows.'
         )];
     }
 }

@@ -38,7 +38,8 @@ class KeyInspector implements InspectorInterface
             return [new CheckResult(
                 self::AREA,
                 CheckStatus::Warn,
-                $summary . ', a legacy 32-character key with less than 256 bits of entropy. '
+                $summary . ', which is not a base64-encoded 32-byte random key. A legacy 32-character key has less '
+                . 'than 256 bits of entropy. '
                 . 'Run bin/magento encryption:key:change without --key to add a 256-bit random key, '
                 . 'then bin/magento encryption:data:re-encrypt.'
             )];
@@ -48,9 +49,10 @@ class KeyInspector implements InspectorInterface
         return [new CheckResult(
             self::AREA,
             CheckStatus::Pass,
-            $summary . ', a 256-bit random key. ChaCha20-Poly1305 and HMAC with a 256-bit key are quantum-safe.'
+            $summary . ', which has the format of a 256-bit random key (its randomness cannot be checked). '
+            . 'ChaCha20-Poly1305 and HMAC with a 256-bit key are quantum-safe.'
             . ($legacy > 0
-                ? sprintf(' %d older key(s) are legacy 32-character keys; see the ciphertext rows.', $legacy)
+                ? sprintf(' %d older key(s) are not in that format; see the ciphertext rows.', $legacy)
                 : '')
         )];
     }

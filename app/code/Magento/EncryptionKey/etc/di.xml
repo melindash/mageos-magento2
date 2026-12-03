@@ -73,7 +73,7 @@
             </argument>
         </arguments>
     </virtualType>
-    <virtualType name="Magento\EncryptionKey\Model\Readiness\SecretScan" type="Magento\EncryptionKey\Model\Readiness\CiphertextColumnScan">
+    <virtualType name="Magento\EncryptionKey\Model\Readiness\OauthConsumerSecretScan" type="Magento\EncryptionKey\Model\Readiness\CiphertextColumnScan">
         <arguments>
             <argument name="column" xsi:type="string">secret</argument>
         </arguments>
@@ -83,7 +83,7 @@
             <argument name="tableName" xsi:type="string">oauth_consumer</argument>
             <argument name="identifierField" xsi:type="string">entity_id</argument>
             <argument name="columns" xsi:type="array">
-                <item name="secret" xsi:type="object">Magento\EncryptionKey\Model\Readiness\SecretScan</item>
+                <item name="secret" xsi:type="object">Magento\EncryptionKey\Model\Readiness\OauthConsumerSecretScan</item>
             </argument>
         </arguments>
     </virtualType>
@@ -118,7 +118,12 @@
             </argument>
         </arguments>
     </virtualType>
-    <virtualType name="Magento\EncryptionKey\Model\Readiness\RpTokenScan" type="Magento\EncryptionKey\Model\Readiness\CiphertextColumnScan">
+    <virtualType name="Magento\EncryptionKey\Model\Readiness\CustomerRpTokenScan" type="Magento\EncryptionKey\Model\Readiness\CiphertextColumnScan">
+        <arguments>
+            <argument name="column" xsi:type="string">rp_token</argument>
+        </arguments>
+    </virtualType>
+    <virtualType name="Magento\EncryptionKey\Model\Readiness\AdminUserRpTokenScan" type="Magento\EncryptionKey\Model\Readiness\CiphertextColumnScan">
         <arguments>
             <argument name="column" xsi:type="string">rp_token</argument>
         </arguments>
@@ -134,7 +139,7 @@
             <argument name="tableName" xsi:type="string">customer_entity</argument>
             <argument name="identifierField" xsi:type="string">entity_id</argument>
             <argument name="columns" xsi:type="array">
-                <item name="rp_token" xsi:type="object">Magento\EncryptionKey\Model\Readiness\RpTokenScan</item>
+                <item name="rp_token" xsi:type="object">Magento\EncryptionKey\Model\Readiness\CustomerRpTokenScan</item>
                 <item name="password_hash" xsi:type="object">Magento\EncryptionKey\Model\Readiness\CustomerPasswordScan</item>
             </argument>
         </arguments>
@@ -150,7 +155,7 @@
             <argument name="tableName" xsi:type="string">admin_user</argument>
             <argument name="identifierField" xsi:type="string">user_id</argument>
             <argument name="columns" xsi:type="array">
-                <item name="rp_token" xsi:type="object">Magento\EncryptionKey\Model\Readiness\RpTokenScan</item>
+                <item name="rp_token" xsi:type="object">Magento\EncryptionKey\Model\Readiness\AdminUserRpTokenScan</item>
                 <item name="password" xsi:type="object">Magento\EncryptionKey\Model\Readiness\AdminUserPasswordScan</item>
             </argument>
         </arguments>

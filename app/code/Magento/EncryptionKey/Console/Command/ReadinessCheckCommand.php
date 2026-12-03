@@ -49,8 +49,9 @@ class ReadinessCheckCommand extends Command
             self::OPTION_SKIP_DATA,
             null,
             InputOption::VALUE_NONE,
-            'Skip the database scans. They read every row of the customer, admin user, order payment, '
-            . 'quote and OAuth tables. Skipped scans are listed and never count as a pass.'
+            'Skip the database scans. They read every row of the configuration, customer, admin user, '
+            . 'admin password history, order payment, quote, quote payment, OAuth and PayPal certificate '
+            . 'tables. Skipped scans are listed and never count as a pass.'
         );
         $this->addOption(
             self::OPTION_FAIL_ON_WARN,
@@ -123,7 +124,8 @@ class ReadinessCheckCommand extends Command
         $results = [];
         foreach ($inspectors as $name => $inspector) {
             try {
-                array_push($results, ...$inspector->inspect());
+                // Re-indexed: unpacking string keys would pass them as named arguments.
+                array_push($results, ...array_values($inspector->inspect()));
             } catch (\Throwable $e) {
                 $results[] = new CheckResult(
                     (string)$name,
@@ -153,7 +155,7 @@ class ReadinessCheckCommand extends Command
                 match ($result->getStatus()) {
                     CheckStatus::Pass => '<info>PASS</info>',
                     CheckStatus::Warn => '<comment>WARN</comment>',
-                    CheckStatus::Info => 'INFO',
+                    default => 'INFO',
                 },
                 $this->sanitise($result->getArea()),
                 $this->sanitise($result->getDetail()),
@@ -173,6 +175,7 @@ class ReadinessCheckCommand extends Command
      */
     private function sanitise(string $text): string
     {
-        return OutputFormatter::escape((string)preg_replace('/[\x00-\x1F\x7F]/', ' ', $text));
+        // All control characters, the C1 range included: U+009B starts an escape sequence on some terminals.
+        return OutputFormatter::escape((string)preg_replace('/\p{Cc}/u', ' ', mb_scrub($text, 'UTF-8')));
     }
 }

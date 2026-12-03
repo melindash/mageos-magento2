@@ -71,7 +71,7 @@ class JwtInspectorTest extends TestCase
             'pbes2' => ['PBES2-HS256+A128KW', 'A256GCM', true, [$warn], 'core can build a token key for'],
             'padded value' => ['HS256 ', null, true, [$warn], 'core can build a token key for'],
             'trailing newline' => ["HS256\n", null, true, [$warn], 'core can build a token key for'],
-            'none' => ['none', null, true, [$warn], 'unsigned'],
+            'none' => ['none', null, true, [$warn], 'Core cannot build a token key for it'],
             'none, upper case' => ['NONE', null, true, [$warn], 'unsigned'],
             'unknown' => ['ML-DSA-65', null, true, [$warn], 'core can build a token key for'],
             'hmac look-alike' => ['HS256X', null, true, [$warn], 'core can build a token key for'],
@@ -102,7 +102,10 @@ class JwtInspectorTest extends TestCase
             ['A256CBC-HS512', 'A256CBC-HS512 uses a 256-bit key.'],
             ['A192GCM', 'A192GCM' . $acceptable],
             ['A128CBC-HS256', 'A128CBC-HS256' . $acceptable],
-            ['XC20P', 'XC20P is not an algorithm this check knows.'],
+            ['XC20P', '"XC20P" is not an algorithm this check knows.'],
+            // Core reads the value as stored, so a padded one is not the algorithm it names.
+            ['A256GCM ', '"A256GCM " is not an algorithm this check knows.'],
+            ["A256GCM\n", "\"A256GCM\n\" is not an algorithm this check knows."],
             ['', 'Not configured.'],
         ];
     }
@@ -131,7 +134,7 @@ class JwtInspectorTest extends TestCase
             ['webapi/jwtauth/jwe_alg', ScopeConfigInterface::SCOPE_TYPE_DEFAULT, null, $contentAlgorithm],
         ]);
         $moduleList = $this->createStub(ModuleListInterface::class);
-        $moduleList->method('has')->willReturn($moduleEnabled);
+        $moduleList->method('has')->willReturnMap([['Magento_JwtUserToken', $moduleEnabled]]);
         $cryptKeys = $this->createStub(CryptKeys::class);
         $cryptKeys->method('isLatestStrong')->willReturn($strongKey);
 
