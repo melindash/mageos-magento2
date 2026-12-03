@@ -40,8 +40,34 @@ class TlsRuntime
      *
      * @return string|null Null when ext-openssl is not loaded
      */
-    public function getOpenSslVersionText(): ?string
+    public function getOpenSslHeaderVersionText(): ?string
     {
         return defined('OPENSSL_VERSION_TEXT') ? OPENSSL_VERSION_TEXT : null;
+    }
+
+    /**
+     * Get the version of the OpenSSL library the process loaded.
+     *
+     * PHP exposes it only in the extension's info table. Every OpenSSL 3.x shares one soname, so it
+     * can be older or newer than the version PHP was compiled against.
+     *
+     * @return string|null Null when it cannot be read
+     */
+    public function getOpenSslLibraryVersionText(): ?string
+    {
+        if (!extension_loaded('openssl')) {
+            return null;
+        }
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction
+        ob_start();
+        try {
+            (new \ReflectionExtension('openssl'))->info();
+        } finally {
+            $info = (string)ob_get_clean();
+        }
+
+        return preg_match('/OpenSSL Library Version\s*(?:=>|<\/td>\s*<td[^>]*>)\s*([^\r\n<]+)/', $info, $match)
+            ? trim($match[1])
+            : null;
     }
 }

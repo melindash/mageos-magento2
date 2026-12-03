@@ -7,16 +7,14 @@ declare(strict_types=1);
 
 namespace Magento\EncryptionKey\Model\Readiness;
 
-use Magento\Framework\App\ResourceConnection;
+use Magento\Framework\DB\Adapter\AdapterInterface;
 use Magento\Framework\Encryption\Encryptor;
 
 /**
  * Reports the password hash algorithms stored in one column.
  */
-class PasswordHashColumnInspector implements InspectorInterface
+class PasswordHashColumnScan implements ColumnScanInterface
 {
-    private const CURRENT = 'current';
-
     /**
      * Buckets that are not the current format: label and whether the hash itself is weak.
      */
@@ -25,22 +23,17 @@ class PasswordHashColumnInspector implements InspectorInterface
         'sha256' => ['SHA-256', true],
         'other' => ['unrecognised version', true],
         'unversioned' => ['not in hash:salt:version form', true],
+        'argon2id_weak' => ['Argon2id with cost parameters below the defaults (not replaced at login)', true],
         'argon2id_old' => ['Argon2id in an older format', false],
         'chained' => ['legacy hash wrapped in Argon2id', false],
     ];
 
     /**
-     * @param ResourceConnection $resource
-     * @param string $tableName
      * @param string $column
-     * @param string $resourceName
      * @param string $outdatedNote What happens to hashes in a versioned, older format in this column
      */
     public function __construct(
-        private readonly ResourceConnection $resource,
-        private readonly string $tableName,
         private readonly string $column,
-        private readonly string $resourceName = ResourceConnection::DEFAULT_CONNECTION,
         private readonly string $outdatedNote = ''
     ) {
     }
@@ -48,61 +41,65 @@ class PasswordHashColumnInspector implements InspectorInterface
     /**
      * @inheritDoc
      */
-    public function inspect(): array
+    public function getArea(string $tableName): string
     {
-        $area = sprintf('Password hashes %s.%s', $this->tableName, $this->column);
-        $connection = $this->resource->getConnection($this->resourceName);
-        $table = $this->resource->getTableName($this->tableName, $this->resourceName);
-        if (!$connection->isTableExists($table)) {
-            return [new CheckResult($area, CheckResult::STATUS_INFO, 'Table not found; not scanned.')];
-        }
+        return sprintf('Password hashes %s.%s', $tableName, $this->column);
+    }
 
+    /**
+     * @inheritDoc
+     */
+    public function getBucketExpression(AdapterInterface $connection): string
+    {
         $col = $connection->quoteIdentifier($this->column);
         $colons = "(LENGTH($col) - LENGTH(REPLACE($col, ':', '')))";
         // Upgraded hashes keep their version history; the last entry is the outermost algorithm.
         $last = "SUBSTRING_INDEX($col, ':', -1)";
+        $binaryLast = "CAST($last AS BINARY)";
         $agnostic = "'^" . Encryptor::HASH_VERSION_ARGON2ID13_AGNOSTIC . "_[0-9]+_[0-9]+_[0-9]+$'";
-        $bucket = "CASE WHEN $colons < 2 THEN 'unversioned'"
-            . " WHEN $last REGEXP $agnostic THEN CASE WHEN $colons = 2 THEN '" . self::CURRENT . "' ELSE 'chained' END"
-            . " WHEN $last IN ('" . Encryptor::HASH_VERSION_ARGON2ID13 . "', '"
-            . Encryptor::HASH_VERSION_ARGON2ID13_AGNOSTIC . "') THEN 'argon2id_old'"
-            . " WHEN $last = '" . Encryptor::HASH_VERSION_SHA256 . "' THEN 'sha256'"
-            . " WHEN $last = '" . Encryptor::HASH_VERSION_MD5 . "' THEN 'md5'"
+        // The version is 3_seed_ops_mem. Core verifies with the stored costs and accepts any of them as current.
+        $opsLimit = "CAST(SUBSTRING_INDEX(SUBSTRING_INDEX($last, '_', 3), '_', -1) AS UNSIGNED)";
+        $memLimit = "CAST(SUBSTRING_INDEX($last, '_', -1) AS UNSIGNED)";
+
+        return "CASE WHEN $col IS NULL OR $col = '' THEN '" . self::BUCKET_NONE . "'"
+            . " WHEN $colons < 2 THEN 'unversioned'"
+            . " WHEN $last REGEXP $agnostic THEN CASE"
+            . " WHEN $opsLimit < " . SODIUM_CRYPTO_PWHASH_OPSLIMIT_INTERACTIVE
+            . " OR $memLimit < " . SODIUM_CRYPTO_PWHASH_MEMLIMIT_INTERACTIVE . " THEN 'argon2id_weak'"
+            . " WHEN $colons = 2 THEN 'current' ELSE 'chained' END"
+            // A bare 3 is not here: core has no handler for it, so such a hash never verifies.
+            . " WHEN $binaryLast = '" . Encryptor::HASH_VERSION_ARGON2ID13 . "' THEN 'argon2id_old'"
+            . " WHEN $binaryLast = '" . Encryptor::HASH_VERSION_SHA256 . "' THEN 'sha256'"
+            . " WHEN $binaryLast = '" . Encryptor::HASH_VERSION_MD5 . "' THEN 'md5'"
             . " ELSE 'other' END";
-
-        $select = $connection->select()
-            ->from($table, ['bucket' => new \Zend_Db_Expr($bucket), 'total' => new \Zend_Db_Expr('COUNT(*)')])
-            ->where("$col IS NOT NULL")
-            ->where("$col <> ''")
-            ->group('bucket')
-            ->order('bucket');
-
-        return [$this->summarise($area, $connection->fetchPairs($select))];
     }
 
     /**
-     * Turn bucket counts into one result row.
-     *
-     * @param string $area
-     * @param array $counts bucket => total
-     * @return CheckResult
+     * @inheritDoc
      */
-    private function summarise(string $area, array $counts): CheckResult
+    public function summarise(string $tableName, array $counts): CheckResult
     {
+        $area = $this->getArea($tableName);
         $total = (int)array_sum($counts);
         if ($total === 0) {
-            return new CheckResult($area, CheckResult::STATUS_INFO, 'No password hashes.');
+            return new CheckResult($area, CheckStatus::Info, 'No password hashes.');
         }
         $findings = [];
         $weak = false;
+        $known = (int)($counts['current'] ?? 0);
         foreach (self::OUTDATED as $bucket => [$label, $isWeak]) {
             if (isset($counts[$bucket])) {
                 $findings[] = sprintf('%d %s', $counts[$bucket], $label);
                 $weak = $weak || $isWeak;
+                $known += (int)$counts[$bucket];
             }
         }
+        if ($known < $total) {
+            $findings[] = sprintf('%d in a bucket this check does not know', $total - $known);
+            $weak = true;
+        }
         if ($findings === []) {
-            return new CheckResult($area, CheckResult::STATUS_PASS, sprintf('%d hash(es), all Argon2id.', $total));
+            return new CheckResult($area, CheckStatus::Pass, sprintf('%d hash(es), all Argon2id.', $total));
         }
 
         $detail = sprintf('%d hash(es): %s.', $total, implode('; ', $findings));
@@ -115,6 +112,6 @@ class PasswordHashColumnInspector implements InspectorInterface
                 . ' only setting a new password replaces them.';
         }
 
-        return new CheckResult($area, $weak ? CheckResult::STATUS_WARN : CheckResult::STATUS_INFO, $detail);
+        return new CheckResult($area, $weak ? CheckStatus::Warn : CheckStatus::Info, $detail);
     }
 }

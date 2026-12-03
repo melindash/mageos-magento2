@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace Magento\EncryptionKey\Test\Unit\Model\Readiness;
 
 use Magento\EncryptionKey\Model\Readiness\CheckResult;
+use Magento\EncryptionKey\Model\Readiness\CheckStatus;
 use Magento\EncryptionKey\Model\Readiness\CryptKeys;
 use Magento\EncryptionKey\Model\Readiness\JwtInspector;
 use Magento\Framework\App\Config\ScopeConfigInterface;
@@ -21,7 +22,7 @@ class JwtInspectorTest extends TestCase
      * @param string|null $algorithm
      * @param string|null $contentAlgorithm
      * @param bool $strongKey
-     * @param string[] $statuses
+     * @param CheckStatus[] $statuses
      * @param string $fragment
      * @return void
      */
@@ -35,7 +36,7 @@ class JwtInspectorTest extends TestCase
     ): void {
         $results = $this->inspect(true, $algorithm, $contentAlgorithm, $strongKey);
 
-        $this->assertSame($statuses, array_map(fn (CheckResult $r): string => $r->getStatus(), $results));
+        $this->assertSame($statuses, array_map(fn (CheckResult $r): CheckStatus => $r->getStatus(), $results));
         $this->assertStringContainsString($fragment, $results[0]->getDetail());
     }
 
@@ -44,9 +45,9 @@ class JwtInspectorTest extends TestCase
      */
     public static function algorithmProvider(): array
     {
-        $pass = CheckResult::STATUS_PASS;
-        $info = CheckResult::STATUS_INFO;
-        $warn = CheckResult::STATUS_WARN;
+        $pass = CheckStatus::Pass;
+        $info = CheckStatus::Info;
+        $warn = CheckStatus::Warn;
 
         return [
             'default' => ['HS256', 'A128GCM', true, [$pass], 'HMAC signature'],
@@ -59,11 +60,50 @@ class JwtInspectorTest extends TestCase
             'ecdsa signature' => ['ES384', null, true, [$warn], 'public-key algorithm'],
             'rsa key transport' => ['RSA-OAEP-256', 'A256GCM', true, [$warn], 'public-key algorithm'],
             'ecdh' => ['ECDH-ES+A256KW', 'A256GCM', true, [$warn], 'public-key algorithm'],
+            'ecdh direct' => ['ECDH-ES', null, true, [$warn], 'public-key algorithm'],
+            'rsa pss' => ['PS256', null, true, [$warn], 'public-key algorithm'],
+            'secp256k1' => ['ES256K', null, true, [$warn], 'public-key algorithm'],
+            'eddsa' => ['EdDSA', null, true, [$warn], 'public-key algorithm'],
+            'rsa pkcs1' => ['RSA1_5', null, true, [$warn], 'public-key algorithm'],
+            '192-bit key wrap' => ['A192KW', 'A256GCM', true, [$pass, $pass], 'symmetric key wrapping'],
+            // Symmetric, but SecretBasedJwksFactory throws for them.
+            'direct' => ['dir', 'A256GCM', true, [$warn], 'core can build a token key for'],
+            'pbes2' => ['PBES2-HS256+A128KW', 'A256GCM', true, [$warn], 'core can build a token key for'],
+            'padded value' => ['HS256 ', null, true, [$warn], 'core can build a token key for'],
+            'trailing newline' => ["HS256\n", null, true, [$warn], 'core can build a token key for'],
             'none' => ['none', null, true, [$warn], 'unsigned'],
             'none, upper case' => ['NONE', null, true, [$warn], 'unsigned'],
-            'unknown' => ['ML-DSA-65', null, true, [$warn], 'review it by hand'],
-            'hmac look-alike' => ['HS256X', null, true, [$warn], 'review it by hand'],
+            'unknown' => ['ML-DSA-65', null, true, [$warn], 'core can build a token key for'],
+            'hmac look-alike' => ['HS256X', null, true, [$warn], 'core can build a token key for'],
             'not configured' => [null, null, true, [$info], 'Not configured'],
+        ];
+    }
+
+    /**
+     * @param string $contentAlgorithm
+     * @param string $detail
+     * @return void
+     */
+    #[DataProvider('contentProvider')]
+    public function testContentEncryptionDetail(string $contentAlgorithm, string $detail): void
+    {
+        $this->assertSame($detail, $this->inspect(true, 'A256KW', $contentAlgorithm, true)[1]->getDetail());
+    }
+
+    /**
+     * @return array
+     */
+    public static function contentProvider(): array
+    {
+        $acceptable = ' is acceptable; a 256-bit variant gives a wider post-quantum margin.';
+
+        return [
+            ['A256GCM', 'A256GCM uses a 256-bit key.'],
+            ['A256CBC-HS512', 'A256CBC-HS512 uses a 256-bit key.'],
+            ['A192GCM', 'A192GCM' . $acceptable],
+            ['A128CBC-HS256', 'A128CBC-HS256' . $acceptable],
+            ['XC20P', 'XC20P is not an algorithm this check knows.'],
+            ['', 'Not configured.'],
         ];
     }
 
@@ -72,7 +112,7 @@ class JwtInspectorTest extends TestCase
         $results = $this->inspect(false, null, null, true);
 
         $this->assertCount(1, $results);
-        $this->assertSame(CheckResult::STATUS_INFO, $results[0]->getStatus());
+        $this->assertSame(CheckStatus::Info, $results[0]->getStatus());
         $this->assertStringContainsString('not enabled', $results[0]->getDetail());
     }
 

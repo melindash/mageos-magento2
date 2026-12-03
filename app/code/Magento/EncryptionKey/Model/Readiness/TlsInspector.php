@@ -49,12 +49,12 @@ class TlsInspector implements InspectorInterface
     {
         $curl = $this->runtime->getCurlVersion();
         if ($curl === null) {
-            return new CheckResult(self::AREA_CURL, CheckResult::STATUS_WARN, 'ext-curl is not loaded.');
+            return new CheckResult(self::AREA_CURL, CheckStatus::Warn, 'ext-curl is not loaded.');
         }
         if ($curl['ssl_version'] === '') {
             return new CheckResult(
                 self::AREA_CURL,
-                CheckResult::STATUS_WARN,
+                CheckStatus::Warn,
                 sprintf('libcurl %s was built without a TLS library.', $curl['version'])
             );
         }
@@ -74,13 +74,22 @@ class TlsInspector implements InspectorInterface
      */
     private function inspectOpenSslExtension(): CheckResult
     {
-        $versionText = $this->runtime->getOpenSslVersionText();
-        if ($versionText === null) {
-            return new CheckResult(self::AREA_STREAMS, CheckResult::STATUS_WARN, 'ext-openssl is not loaded.');
+        $header = $this->runtime->getOpenSslHeaderVersionText();
+        if ($header === null) {
+            return new CheckResult(self::AREA_STREAMS, CheckStatus::Warn, 'ext-openssl is not loaded.');
+        }
+        $library = $this->runtime->getOpenSslLibraryVersionText();
+        if ($library === null) {
+            // The header version alone gives no verdict: the library loaded at run time can be older or newer.
+            return new CheckResult(
+                self::AREA_STREAMS,
+                CheckStatus::Info,
+                'ext-openssl built against ' . $header . '. The library loaded at run time was not determined, '
+                . 'so post-quantum key exchange is not determined.'
+            );
         }
 
-        // The constant is the version PHP was compiled against; the library loaded at run time can be newer.
-        return $this->evaluateLibrary(self::AREA_STREAMS, $versionText, 'ext-openssl built against ' . $versionText);
+        return $this->evaluateLibrary(self::AREA_STREAMS, $library, 'ext-openssl running ' . $library);
     }
 
     /**
@@ -99,40 +108,40 @@ class TlsInspector implements InspectorInterface
         if (!preg_match(self::LIBRARY_PATTERN, $libraryText, $match)) {
             return new CheckResult(
                 $area,
-                CheckResult::STATUS_INFO,
+                CheckStatus::Info,
                 $detail . '. Unrecognised TLS library; post-quantum key exchange not determined.'
             );
         }
         if (strtolower($match[1]) !== 'openssl') {
             return new CheckResult(
                 $area,
-                CheckResult::STATUS_INFO,
+                CheckStatus::Info,
                 $detail . '. Post-quantum key exchange not determined for this library; check its documentation.'
             );
         }
         if (!isset($match[2], $match[3]) || $match[2] === '') {
-            return new CheckResult($area, CheckResult::STATUS_INFO, $detail . '. OpenSSL version not determined.');
+            return new CheckResult($area, CheckStatus::Info, $detail . '. OpenSSL version not determined.');
         }
 
         $version = [(int)$match[2], (int)$match[3]];
         if ($version < self::OPENSSL_HYBRID_DEFAULT) {
             return new CheckResult(
                 $area,
-                CheckResult::STATUS_WARN,
+                CheckStatus::Warn,
                 $detail . '. Upgrade to OpenSSL 3.5 or later for hybrid post-quantum key exchange.'
             );
         }
         if ($version === self::OPENSSL_HYBRID_DEFAULT && ($match[4] ?? '') !== '') {
             return new CheckResult(
                 $area,
-                CheckResult::STATUS_INFO,
+                CheckStatus::Info,
                 $detail . '. Pre-release of OpenSSL 3.5; default key exchange not determined.'
             );
         }
 
         return new CheckResult(
             $area,
-            CheckResult::STATUS_PASS,
+            CheckStatus::Pass,
             $detail . '. Offers hybrid X25519MLKEM768 by default, unless openssl.cnf restricts the groups.'
         );
     }

@@ -18,9 +18,10 @@ class JwtInspector implements InspectorInterface
     private const AREA = 'JWT algorithm (webapi/jwtauth/jwt_alg)';
     private const AREA_CONTENT = 'JWE content encryption (webapi/jwtauth/jwe_alg)';
 
-    private const SYMMETRIC_SIGNATURE = '/^HS(256|384|512)$/';
-    private const SYMMETRIC_ENCRYPTION = '/^(A(128|192|256)(GCM)?KW|dir|PBES2-HS(256|384|512)\+A(128|192|256)KW)$/';
-    private const PUBLIC_KEY = '/^((RS|PS|ES)(256|384|512)|ES256K|EdDSA|RSA1_5|RSA-OAEP(-\d+)?|ECDH-ES(\+A\d+KW)?)$/';
+    // The algorithms SecretBasedJwksFactory builds a key for; it throws for any other.
+    private const SYMMETRIC_SIGNATURE = '/^HS(256|384|512)$/D';
+    private const SYMMETRIC_ENCRYPTION = '/^A(128|192|256)(GCM)?KW$/D';
+    private const PUBLIC_KEY = '/^((RS|PS|ES)(256|384|512)|ES256K|EdDSA|RSA1_5|RSA-OAEP(-\d+)?|ECDH-ES(\+A\d+KW)?)$/D';
 
     /**
      * @param ScopeConfigInterface $scopeConfig
@@ -43,21 +44,22 @@ class JwtInspector implements InspectorInterface
         if (!$this->moduleList->has('Magento_JwtUserToken')) {
             return [new CheckResult(
                 self::AREA,
-                CheckResult::STATUS_INFO,
+                CheckStatus::Info,
                 'Magento_JwtUserToken is not enabled, so core issues no JWT tokens.'
             )];
         }
-        $algorithm = trim((string)$this->scopeConfig->getValue('webapi/jwtauth/jwt_alg'));
+        // Not trimmed: core looks the value up as it is stored.
+        $algorithm = (string)$this->scopeConfig->getValue('webapi/jwtauth/jwt_alg');
         if ($algorithm === '') {
-            return [new CheckResult(self::AREA, CheckResult::STATUS_INFO, 'Not configured.')];
+            return [new CheckResult(self::AREA, CheckStatus::Info, 'Not configured.')];
         }
         if (strtolower($algorithm) === 'none') {
-            return [new CheckResult(self::AREA, CheckResult::STATUS_WARN, 'Tokens are unsigned ("none").')];
+            return [new CheckResult(self::AREA, CheckStatus::Warn, 'Tokens are unsigned ("none").')];
         }
         if (preg_match(self::PUBLIC_KEY, $algorithm)) {
             return [new CheckResult(
                 self::AREA,
-                CheckResult::STATUS_WARN,
+                CheckStatus::Warn,
                 $algorithm . ' is a public-key algorithm that a quantum computer could break. '
                 . 'The stock options (HS*, A*KW, A*GCMKW) are symmetric and not affected.'
             )];
@@ -71,8 +73,8 @@ class JwtInspector implements InspectorInterface
 
         return [new CheckResult(
             self::AREA,
-            CheckResult::STATUS_WARN,
-            $algorithm . ' is not an algorithm this check knows; review it by hand.'
+            CheckStatus::Warn,
+            '"' . $algorithm . '" is not an algorithm core can build a token key for; review it by hand.'
         )];
     }
 
@@ -89,14 +91,14 @@ class JwtInspector implements InspectorInterface
         if ($this->cryptKeys->isLatestStrong()) {
             return new CheckResult(
                 self::AREA,
-                CheckResult::STATUS_PASS,
+                CheckStatus::Pass,
                 $description . ' and uses no public-key cryptography. Its secret is the newest encryption key.'
             );
         }
 
         return new CheckResult(
             self::AREA,
-            CheckResult::STATUS_WARN,
+            CheckStatus::Warn,
             $description . ', but its secret is the newest encryption key, which is not a 256-bit random key. '
             . 'See the encryption keys row.'
         );
@@ -111,19 +113,19 @@ class JwtInspector implements InspectorInterface
     {
         $algorithm = trim((string)$this->scopeConfig->getValue('webapi/jwtauth/jwe_alg'));
         if (preg_match('/^A256(GCM|CBC-HS512)$/', $algorithm)) {
-            return [new CheckResult(self::AREA_CONTENT, CheckResult::STATUS_PASS, $algorithm . ' uses a 256-bit key.')];
+            return [new CheckResult(self::AREA_CONTENT, CheckStatus::Pass, $algorithm . ' uses a 256-bit key.')];
         }
         if (preg_match('/^A(128|192)(GCM|CBC-HS(256|384))$/', $algorithm)) {
             return [new CheckResult(
                 self::AREA_CONTENT,
-                CheckResult::STATUS_INFO,
+                CheckStatus::Info,
                 $algorithm . ' is acceptable; a 256-bit variant gives a wider post-quantum margin.'
             )];
         }
 
         return [new CheckResult(
             self::AREA_CONTENT,
-            CheckResult::STATUS_INFO,
+            CheckStatus::Info,
             ($algorithm === '' ? 'Not configured' : $algorithm . ' is not an algorithm this check knows') . '.'
         )];
     }

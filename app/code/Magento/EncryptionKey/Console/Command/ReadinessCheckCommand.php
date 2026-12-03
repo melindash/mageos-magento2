@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace Magento\EncryptionKey\Console\Command;
 
 use Magento\EncryptionKey\Model\Readiness\CheckResult;
+use Magento\EncryptionKey\Model\Readiness\CheckStatus;
 use Magento\EncryptionKey\Model\Readiness\InspectorInterface;
 use Magento\EncryptionKey\Model\Readiness\InspectorList;
 use Magento\Framework\Console\Cli;
@@ -39,7 +40,7 @@ class ReadinessCheckCommand extends Command
     /**
      * @inheritDoc
      */
-    protected function configure()
+    protected function configure(): void
     {
         $this->setName('encryption:readiness:check');
         $this->setDescription('Reports post-quantum and legacy-crypto readiness. Read-only.');
@@ -78,7 +79,7 @@ class ReadinessCheckCommand extends Command
         if ($input->getOption(self::OPTION_SKIP_DATA)) {
             $results[] = new CheckResult(
                 'Stored data',
-                CheckResult::STATUS_INFO,
+                CheckStatus::Info,
                 sprintf(
                     '%d database scan(s) skipped (--%s): %s. Stored ciphertext and password hashes were not checked.',
                     count($dataInspectors),
@@ -90,7 +91,7 @@ class ReadinessCheckCommand extends Command
             array_push($results, ...$this->runInspectors($dataInspectors));
         }
         $warnings = count(
-            array_filter($results, fn (CheckResult $r): bool => $r->getStatus() === CheckResult::STATUS_WARN)
+            array_filter($results, fn (CheckResult $r): bool => $r->getStatus() === CheckStatus::Warn)
         );
 
         if ($format === 'json') {
@@ -126,7 +127,7 @@ class ReadinessCheckCommand extends Command
             } catch (\Throwable $e) {
                 $results[] = new CheckResult(
                     (string)$name,
-                    CheckResult::STATUS_WARN,
+                    CheckStatus::Warn,
                     sprintf('Check failed, result unknown: %s: %s', get_class($e), mb_substr($e->getMessage(), 0, 300))
                 );
             }
@@ -144,17 +145,16 @@ class ReadinessCheckCommand extends Command
      */
     private function renderTable(OutputInterface $output, array $results): void
     {
-        $styles = [
-            CheckResult::STATUS_PASS => '<info>PASS</info>',
-            CheckResult::STATUS_WARN => '<comment>WARN</comment>',
-            CheckResult::STATUS_INFO => 'INFO',
-        ];
         $table = new Table($output);
         $table->setHeaders(['Status', 'Area', 'Detail']);
         $table->setColumnMaxWidth(2, 80);
         foreach ($results as $result) {
             $table->addRow([
-                $styles[$result->getStatus()] ?? $this->sanitise($result->getStatus()),
+                match ($result->getStatus()) {
+                    CheckStatus::Pass => '<info>PASS</info>',
+                    CheckStatus::Warn => '<comment>WARN</comment>',
+                    CheckStatus::Info => 'INFO',
+                },
                 $this->sanitise($result->getArea()),
                 $this->sanitise($result->getDetail()),
             ]);

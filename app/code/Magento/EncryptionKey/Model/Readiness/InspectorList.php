@@ -29,7 +29,7 @@ class InspectorList
      */
     public function getInspectors(): array
     {
-        return $this->inspectors;
+        return $this->withoutRemoved($this->inspectors);
     }
 
     /**
@@ -39,6 +39,19 @@ class InspectorList
      */
     public function getDataInspectors(): array
     {
-        return $this->dataInspectors;
+        return $this->withoutRemoved($this->dataInspectors);
+    }
+
+    /**
+     * Drop the items another module removed.
+     *
+     * A di.xml item set to xsi:type="null" stays in the array as null.
+     *
+     * @param array $inspectors
+     * @return InspectorInterface[]
+     */
+    private function withoutRemoved(array $inspectors): array
+    {
+        return array_filter($inspectors, fn ($inspector): bool => $inspector !== null);
     }
 }

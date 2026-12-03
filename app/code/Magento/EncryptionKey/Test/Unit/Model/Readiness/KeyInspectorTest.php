@@ -7,7 +7,7 @@ declare(strict_types=1);
 
 namespace Magento\EncryptionKey\Test\Unit\Model\Readiness;
 
-use Magento\EncryptionKey\Model\Readiness\CheckResult;
+use Magento\EncryptionKey\Model\Readiness\CheckStatus;
 use Magento\EncryptionKey\Model\Readiness\CryptKeys;
 use Magento\EncryptionKey\Model\Readiness\KeyInspector;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -17,12 +17,12 @@ class KeyInspectorTest extends TestCase
 {
     /**
      * @param bool[] $strengths
-     * @param string $status
+     * @param CheckStatus $status
      * @param string $fragment
      * @return void
      */
     #[DataProvider('strengthProvider')]
-    public function testInspect(array $strengths, string $status, string $fragment): void
+    public function testInspect(array $strengths, CheckStatus $status, string $fragment): void
     {
         $cryptKeys = $this->createStub(CryptKeys::class);
         $cryptKeys->method('getStrengths')->willReturn($strengths);
@@ -40,11 +40,23 @@ class KeyInspectorTest extends TestCase
     public static function strengthProvider(): array
     {
         return [
-            'no key' => [[], CheckResult::STATUS_WARN, 'No crypt/key'],
-            'strong' => [[true], CheckResult::STATUS_PASS, 'key version 0, a 256-bit random key'],
-            'legacy' => [[false], CheckResult::STATUS_WARN, 'encryption:key:change'],
-            'rotated to strong' => [[false, true], CheckResult::STATUS_PASS, '1 older key(s) are legacy'],
-            'newest is legacy' => [[true, false], CheckResult::STATUS_WARN, 'key version 1, a legacy 32-character key'],
+            'no key' => [[], CheckStatus::Warn, 'No crypt/key'],
+            'strong' => [[true], CheckStatus::Pass, 'key version 0, a 256-bit random key'],
+            'legacy' => [[false], CheckStatus::Warn, 'Run bin/magento encryption:key:change without --key to add'],
+            'rotated to strong' => [[false, true], CheckStatus::Pass, '1 older key(s) are legacy'],
+            'newest is legacy' => [[true, false], CheckStatus::Warn, 'key version 1, a legacy 32-character key'],
         ];
+    }
+
+    public function testStrongKeyDetail(): void
+    {
+        $cryptKeys = $this->createStub(CryptKeys::class);
+        $cryptKeys->method('getStrengths')->willReturn([true]);
+
+        $this->assertSame(
+            '1 key(s); new values are written with key version 0, a 256-bit random key. '
+            . 'ChaCha20-Poly1305 and HMAC with a 256-bit key are quantum-safe.',
+            (new KeyInspector($cryptKeys))->inspect()[0]->getDetail()
+        );
     }
 }

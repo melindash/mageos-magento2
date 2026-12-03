@@ -29,7 +29,7 @@ class KeyInspector implements InspectorInterface
     {
         $strengths = $this->cryptKeys->getStrengths();
         if ($strengths === []) {
-            return [new CheckResult(self::AREA, CheckResult::STATUS_WARN, 'No crypt/key configured.')];
+            return [new CheckResult(self::AREA, CheckStatus::Warn, 'No crypt/key configured.')];
         }
         $latest = count($strengths) - 1;
         $summary = sprintf('%d key(s); new values are written with key version %d', count($strengths), $latest);
@@ -37,9 +37,9 @@ class KeyInspector implements InspectorInterface
         if (!$strengths[$latest]) {
             return [new CheckResult(
                 self::AREA,
-                CheckResult::STATUS_WARN,
+                CheckStatus::Warn,
                 $summary . ', a legacy 32-character key with less than 256 bits of entropy. '
-                . 'Run bin/magento encryption:key:change to add a 256-bit random key, '
+                . 'Run bin/magento encryption:key:change without --key to add a 256-bit random key, '
                 . 'then bin/magento encryption:data:re-encrypt.'
             )];
         }
@@ -47,7 +47,7 @@ class KeyInspector implements InspectorInterface
 
         return [new CheckResult(
             self::AREA,
-            CheckResult::STATUS_PASS,
+            CheckStatus::Pass,
             $summary . ', a 256-bit random key. ChaCha20-Poly1305 and HMAC with a 256-bit key are quantum-safe.'
             . ($legacy > 0
                 ? sprintf(' %d older key(s) are legacy 32-character keys; see the ciphertext rows.', $legacy)

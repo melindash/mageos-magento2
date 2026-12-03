@@ -9,6 +9,7 @@ namespace Magento\EncryptionKey\Test\Unit\Console\Command;
 
 use Magento\EncryptionKey\Console\Command\ReadinessCheckCommand;
 use Magento\EncryptionKey\Model\Readiness\CheckResult;
+use Magento\EncryptionKey\Model\Readiness\CheckStatus;
 use Magento\EncryptionKey\Model\Readiness\InspectorInterface;
 use Magento\EncryptionKey\Model\Readiness\InspectorList;
 use Magento\Framework\Console\Cli;
@@ -20,8 +21,8 @@ class ReadinessCheckCommandTest extends TestCase
     public function testTableListsEveryResult(): void
     {
         $tester = $this->createTester(
-            ['keys' => $this->inspector(new CheckResult('Keys', CheckResult::STATUS_PASS, 'Fine.'))],
-            ['admin_user.password' => $this->inspector(new CheckResult('Hashes', CheckResult::STATUS_WARN, 'Old.'))]
+            ['keys' => $this->inspector(new CheckResult('Keys', CheckStatus::Pass, 'Fine.'))],
+            ['admin_user.password' => $this->inspector(new CheckResult('Hashes', CheckStatus::Warn, 'Old.'))]
         );
 
         $this->assertSame(Cli::RETURN_SUCCESS, $tester->execute([]));
@@ -33,14 +34,14 @@ class ReadinessCheckCommandTest extends TestCase
 
     public function testFailOnWarn(): void
     {
-        $warning = ['tls' => $this->inspector(new CheckResult('TLS', CheckResult::STATUS_WARN, 'Old.'))];
+        $warning = ['tls' => $this->inspector(new CheckResult('TLS', CheckStatus::Warn, 'Old.'))];
 
         $this->assertSame(Cli::RETURN_FAILURE, $this->createTester($warning, [])->execute(['--fail-on-warn' => true]));
         $this->assertSame(Cli::RETURN_SUCCESS, $this->createTester($warning, [])->execute([]));
         $this->assertSame(
             Cli::RETURN_SUCCESS,
             $this->createTester(
-                ['keys' => $this->inspector(new CheckResult('Keys', CheckResult::STATUS_INFO, 'Note.'))],
+                ['keys' => $this->inspector(new CheckResult('Keys', CheckStatus::Info, 'Note.'))],
                 []
             )->execute(['--fail-on-warn' => true])
         );
@@ -51,7 +52,7 @@ class ReadinessCheckCommandTest extends TestCase
         $dataInspector = $this->createMock(InspectorInterface::class);
         $dataInspector->expects($this->never())->method('inspect');
         $tester = $this->createTester(
-            ['keys' => $this->inspector(new CheckResult('Keys', CheckResult::STATUS_PASS, 'Fine.'))],
+            ['keys' => $this->inspector(new CheckResult('Keys', CheckStatus::Pass, 'Fine.'))],
             ['admin_user.password' => $dataInspector, 'oauth_token.secret' => $dataInspector]
         );
 
@@ -71,7 +72,7 @@ class ReadinessCheckCommandTest extends TestCase
             [],
             [
                 'oauth_token.secret' => $failing,
-                'admin_user.password' => $this->inspector(new CheckResult('Hashes', CheckResult::STATUS_PASS, 'Fine.')),
+                'admin_user.password' => $this->inspector(new CheckResult('Hashes', CheckStatus::Pass, 'Fine.')),
             ]
         );
 
@@ -88,11 +89,40 @@ class ReadinessCheckCommandTest extends TestCase
         $this->assertSame('pass', $results[1]['status']);
     }
 
+    public function testErrorsAreCaughtAndLongMessagesCut(): void
+    {
+        $typeError = $this->createStub(InspectorInterface::class);
+        $typeError->method('inspect')->willThrowException(new \TypeError('x'));
+        $long = $this->createStub(InspectorInterface::class);
+        $long->method('inspect')->willThrowException(new \RuntimeException(str_repeat('a', 400)));
+        $tester = $this->createTester(['first' => $typeError, 'second' => $long], []);
+
+        $tester->execute(['--format' => 'json']);
+        $results = json_decode($tester->getDisplay(), true);
+
+        $this->assertSame('Check failed, result unknown: TypeError: x', $results[0]['detail']);
+        $this->assertSame(
+            'Check failed, result unknown: RuntimeException: ' . str_repeat('a', 300),
+            $results[1]['detail']
+        );
+    }
+
+    public function testRemovedInspectorIsLeftOut(): void
+    {
+        $tester = $this->createTester(
+            ['keys' => $this->inspector(new CheckResult('Keys', CheckStatus::Pass, 'Fine.')), 'jwt' => null],
+            ['quote' => null]
+        );
+
+        $this->assertSame(Cli::RETURN_SUCCESS, $tester->execute(['--format' => 'json', '--fail-on-warn' => true]));
+        $this->assertCount(1, json_decode($tester->getDisplay(), true));
+    }
+
     public function testTableOutputIsEscaped(): void
     {
         $tester = $this->createTester(
             ['jwt' => $this->inspector(
-                new CheckResult('JWT', CheckResult::STATUS_INFO, "<error>bad</error> \e[31mred\x07 is unknown.")
+                new CheckResult('JWT', CheckStatus::Info, "<error>bad</error> \e[31mred\x07 is unknown.")
             )],
             []
         );
@@ -108,7 +138,7 @@ class ReadinessCheckCommandTest extends TestCase
     public function testJsonKeepsDetailVerbatim(): void
     {
         $tester = $this->createTester(
-            ['jwt' => $this->inspector(new CheckResult('JWT', CheckResult::STATUS_INFO, "<error>x</error> \xB1"))],
+            ['jwt' => $this->inspector(new CheckResult('JWT', CheckStatus::Info, "<error>x</error> \xB1"))],
             []
         );
 
@@ -131,8 +161,8 @@ class ReadinessCheckCommandTest extends TestCase
     }
 
     /**
-     * @param InspectorInterface[] $inspectors
-     * @param InspectorInterface[] $dataInspectors
+     * @param array $inspectors
+     * @param array $dataInspectors
      * @return CommandTester
      */
     private function createTester(array $inspectors, array $dataInspectors): CommandTester

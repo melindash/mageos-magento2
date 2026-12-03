@@ -10,11 +10,8 @@ namespace Magento\EncryptionKey\Model\Readiness;
 use Magento\Config\Model\Config\Backend\Encrypted;
 use Magento\Config\Model\Config\Structure;
 use Magento\EncryptionKey\Model\Data\ReEncryptorList;
-use Magento\Framework\App\Area;
 use Magento\Framework\App\DeploymentConfig;
 use Magento\Framework\App\ResourceConnection;
-use Magento\Framework\App\State;
-use Magento\Framework\Config\ScopeInterface;
 use Magento\Framework\DB\Adapter\AdapterInterface;
 
 /**
@@ -24,6 +21,7 @@ class ConfigCiphertextInspector implements InspectorInterface
 {
     private const TABLE = 'core_config_data';
     private const RE_ENCRYPTOR = 'core_config_data';
+    private const AREA_FIELDS = 'Ciphertext core_config_data.value (encrypted fields)';
 
     /**
      * Shape of versioned ciphertext, long enough that times and ratios such as 10:30:00 do not match.
@@ -34,8 +32,6 @@ class ConfigCiphertextInspector implements InspectorInterface
      * @param ResourceConnection $resource
      * @param DeploymentConfig $deploymentConfig
      * @param Structure $structure
-     * @param State $state
-     * @param ScopeInterface $scope
      * @param CiphertextClassifier $classifier
      * @param CryptKeys $cryptKeys
      * @param ReEncryptorList $reEncryptorList
@@ -44,8 +40,6 @@ class ConfigCiphertextInspector implements InspectorInterface
         private readonly ResourceConnection $resource,
         private readonly DeploymentConfig $deploymentConfig,
         private readonly Structure $structure,
-        private readonly State $state,
-        private readonly ScopeInterface $scope,
         private readonly CiphertextClassifier $classifier,
         private readonly CryptKeys $cryptKeys,
         private readonly ReEncryptorList $reEncryptorList
@@ -65,18 +59,27 @@ class ConfigCiphertextInspector implements InspectorInterface
         if (!$connection->isTableExists($table)) {
             $results[] = new CheckResult(
                 'Ciphertext core_config_data.value',
-                CheckResult::STATUS_INFO,
+                CheckStatus::Info,
                 'Table not found; not scanned.'
             );
         } else {
+            // The config re-encryptor only matches values in key:cipher:data form.
             $advice = isset($this->reEncryptorList->getReEncryptors()[self::RE_ENCRYPTOR])
-                ? 'Run bin/magento encryption:data:re-encrypt.'
+                ? 'Run bin/magento encryption:data:re-encrypt. It rewrites only values in key:cipher:data form; '
+                    . 'save any other value again in the admin or with bin/magento config:set.'
                 : 'No re-encryptor is registered for this table.';
-            $results[] = $this->classifier->summarise(
-                'Ciphertext core_config_data.value (encrypted fields)',
-                $paths === [] ? [] : $this->fetchBuckets($connection, $table, $paths, true),
-                $advice
-            );
+            // Every install has encrypted fields, so an empty list means the lookup failed.
+            $results[] = $paths === []
+                ? new CheckResult(
+                    self::AREA_FIELDS,
+                    CheckStatus::Warn,
+                    'Could not list the encrypted configuration fields; result unknown.'
+                )
+                : $this->classifier->summarise(
+                    self::AREA_FIELDS,
+                    $this->fetchBuckets($connection, $table, $paths, true),
+                    $advice
+                );
             // Fields of removed modules and values a module encrypts itself have no backend model to find them by.
             $orphans = $this->fetchBuckets($connection, $table, $paths, false);
             if ($orphans !== []) {
@@ -104,38 +107,27 @@ class ConfigCiphertextInspector implements InspectorInterface
     /**
      * List the configuration paths whose field uses the encrypted backend model.
      *
-     * The system.xml structure only loads in the adminhtml area, which a CLI command is not in.
+     * The injected structure is the adminhtml one; the default only loads system.xml inside that area.
      *
      * @return string[]
      */
     private function getEncryptedPaths(): array
     {
-        $currentScope = $this->scope->getCurrentScope();
-        try {
-            return $this->state->emulateAreaCode(
-                Area::AREA_ADMINHTML,
-                function (): array {
-                    $this->scope->setCurrentScope(Area::AREA_ADMINHTML);
-                    $paths = array_fill_keys(
-                        $this->structure->getFieldPathsByAttribute('backend_model', Encrypted::class),
-                        true
-                    );
-                    // A field with a config_path is stored under that path, not its place in the structure.
-                    foreach ($this->structure->getFieldPaths() as $configPath => $structurePaths) {
-                        foreach ($structurePaths as $structurePath) {
-                            if ($structurePath !== $configPath && isset($paths[$structurePath])) {
-                                unset($paths[$structurePath]);
-                                $paths[$configPath] = true;
-                            }
-                        }
-                    }
-
-                    return array_map('strval', array_keys($paths));
+        $paths = array_fill_keys(
+            $this->structure->getFieldPathsByAttribute('backend_model', Encrypted::class),
+            true
+        );
+        // A field with a config_path is stored under that path, not its place in the structure.
+        foreach ($this->structure->getFieldPaths() as $configPath => $structurePaths) {
+            foreach ($structurePaths as $structurePath) {
+                if ($structurePath !== $configPath && isset($paths[$structurePath])) {
+                    unset($paths[$structurePath]);
+                    $paths[$configPath] = true;
                 }
-            );
-        } finally {
-            $this->scope->setCurrentScope($currentScope);
+            }
         }
+
+        return array_map('strval', array_keys($paths));
     }
 
     /**
@@ -145,7 +137,7 @@ class ConfigCiphertextInspector implements InspectorInterface
      * @param string $table
      * @param string[] $paths
      * @param bool $encryptedFields True for the given paths, false for every other path holding ciphertext
-     * @return array
+     * @return int[] "key state/cipher" => total
      */
     private function fetchBuckets(
         AdapterInterface $connection,
@@ -156,13 +148,17 @@ class ConfigCiphertextInspector implements InspectorInterface
         $select = $connection->select()
             ->from(
                 $table,
-                $this->classifier->getSqlColumns($connection, 'value', $this->cryptKeys->getLatestVersion())
-                + ['total' => new \Zend_Db_Expr('COUNT(*)')]
+                [
+                    'bucket' => new \Zend_Db_Expr(
+                        $this->classifier->getSqlBucket($connection, 'value', $this->cryptKeys->getLatestVersion())
+                    ),
+                    'total' => new \Zend_Db_Expr('COUNT(*)'),
+                ]
             )
             ->where('value IS NOT NULL')
             ->where("value <> ''")
-            ->group(['key_state', 'cipher'])
-            ->order(['key_state', 'cipher']);
+            ->group('bucket')
+            ->order('bucket');
         if ($encryptedFields) {
             $select->where('path IN (?)', $paths);
         } else {
@@ -172,14 +168,14 @@ class ConfigCiphertextInspector implements InspectorInterface
             }
         }
 
-        return $connection->fetchAll($select);
+        return array_map('intval', $connection->fetchPairs($select));
     }
 
     /**
      * Classify encrypted fields that config:set --lock-env or config:sensitive:set wrote to env.php.
      *
      * @param string[] $paths
-     * @return array Rows with 'key_state', 'cipher' and 'total'
+     * @return int[] "key state/cipher" => total
      */
     private function classifyLockedValues(array $paths): array
     {
@@ -202,13 +198,12 @@ class ConfigCiphertextInspector implements InspectorInterface
                 if (!is_string($value) || $value === '') {
                     continue;
                 }
-                [$keyState, $cipher] = $this->classifier->classify($value, $latest);
-                $buckets[$keyState . '/' . $cipher] ??= ['key_state' => $keyState, 'cipher' => $cipher, 'total' => 0];
-                $buckets[$keyState . '/' . $cipher]['total']++;
+                $bucket = $this->classifier->classify($value, $latest);
+                $buckets[$bucket] = ($buckets[$bucket] ?? 0) + 1;
             }
         }
         ksort($buckets);
 
-        return array_values($buckets);
+        return $buckets;
     }
 }

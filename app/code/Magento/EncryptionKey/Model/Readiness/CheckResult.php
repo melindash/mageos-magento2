@@ -12,18 +12,14 @@ namespace Magento\EncryptionKey\Model\Readiness;
  */
 class CheckResult
 {
-    public const STATUS_PASS = 'pass';
-    public const STATUS_INFO = 'info';
-    public const STATUS_WARN = 'warn';
-
     /**
      * @param string $area
-     * @param string $status
+     * @param CheckStatus $status
      * @param string $detail
      */
     public function __construct(
         private readonly string $area,
-        private readonly string $status,
+        private readonly CheckStatus $status,
         private readonly string $detail
     ) {
     }
@@ -39,11 +35,11 @@ class CheckResult
     }
 
     /**
-     * Get the verdict, one of the STATUS_ constants.
+     * Get the verdict.
      *
-     * @return string
+     * @return CheckStatus
      */
-    public function getStatus(): string
+    public function getStatus(): CheckStatus
     {
         return $this->status;
     }
@@ -67,7 +63,7 @@ class CheckResult
     {
         return [
             'area' => $this->area,
-            'status' => $this->status,
+            'status' => $this->status->value,
             'detail' => $this->detail,
         ];
     }

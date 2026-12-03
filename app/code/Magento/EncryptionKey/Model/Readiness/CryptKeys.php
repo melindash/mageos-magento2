@@ -66,7 +66,8 @@ class CryptKeys
      * Check one key.
      *
      * A key without the prefix is 32 printable characters used as raw key bytes, so it carries less
-     * than 256 bits of entropy (128 when it is the hex string older installers generated).
+     * than 256 bits of entropy (128 when it is the hex string older installers generated). The key
+     * validator accepts any base64 after the prefix, so such a key can also arrive wrapped in it.
      *
      * @param string $key
      * @return bool
@@ -80,6 +81,11 @@ class CryptKeys
         // phpcs:ignore Magento2.Functions.DiscouragedFunction
         $decoded = base64_decode(substr($key, strlen($prefix)), true);
 
-        return $decoded !== false && strlen($decoded) === ConfigOptionsListConstants::STORE_KEY_RANDOM_STRING_SIZE;
+        if ($decoded === false || strlen($decoded) !== ConfigOptionsListConstants::STORE_KEY_RANDOM_STRING_SIZE) {
+            return false;
+        }
+
+        // 32 random bytes are all printable with a probability near 2e-14.
+        return !ctype_print($decoded);
     }
 }

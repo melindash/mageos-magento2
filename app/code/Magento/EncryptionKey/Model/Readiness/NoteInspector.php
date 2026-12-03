@@ -27,6 +27,6 @@ class NoteInspector implements InspectorInterface
      */
     public function inspect(): array
     {
-        return [new CheckResult($this->area, CheckResult::STATUS_INFO, $this->detail)];
+        return [new CheckResult($this->area, CheckStatus::Info, $this->detail)];
     }
 }
