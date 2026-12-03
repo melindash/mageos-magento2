@@ -10,7 +10,7 @@ namespace Magento\EncryptionKey\Model\Readiness;
 /**
  * Result of one crypto readiness check.
  */
-class Check
+class CheckResult
 {
     public const STATUS_PASS = 'pass';
     public const STATUS_INFO = 'info';
@@ -29,6 +29,8 @@ class Check
     }
 
     /**
+     * Get what was checked.
+     *
      * @return string
      */
     public function getArea(): string
@@ -37,6 +39,8 @@ class Check
     }
 
     /**
+     * Get the verdict, one of the STATUS_ constants.
+     *
      * @return string
      */
     public function getStatus(): string
@@ -45,6 +49,8 @@ class Check
     }
 
     /**
+     * Get the finding and what to do about it.
+     *
      * @return string
      */
     public function getDetail(): string
@@ -53,7 +59,9 @@ class Check
     }
 
     /**
-     * @return array{area: string, status: string, detail: string}
+     * Convert to an array for JSON output.
+     *
+     * @return string[] 'area', 'status' and 'detail'
      */
     public function toArray(): array
     {

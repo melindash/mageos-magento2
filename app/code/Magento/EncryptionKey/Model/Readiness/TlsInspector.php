@@ -8,125 +8,132 @@ declare(strict_types=1);
 namespace Magento\EncryptionKey\Model\Readiness;
 
 /**
- * Reports whether the runtime's TLS libraries offer hybrid post-quantum key exchange by default.
+ * Reports whether the CLI runtime's TLS libraries offer hybrid post-quantum key exchange by default.
  */
-class TlsInspector
+class TlsInspector implements InspectorInterface
 {
+    private const AREA_CURL = 'Outbound TLS, CLI runtime (libcurl)';
+    private const AREA_STREAMS = 'Outbound TLS, CLI runtime (PHP streams, SOAP)';
+
     /**
-     * First OpenSSL release whose default TLS keyshares include X25519MLKEM768.
+     * First OpenSSL release line whose default TLS keyshares include X25519MLKEM768: major, minor.
      */
-    private const OPENSSL_HYBRID_DEFAULT = '3.5.0';
+    private const OPENSSL_HYBRID_DEFAULT = [3, 5];
 
     private const LIBRARY_PATTERN =
-        '/(OpenSSL|LibreSSL|BoringSSL|AWS-LC|GnuTLS|wolfSSL|mbedTLS|rustls|Schannel|SecureTransport)'
-        . '(?:[\/ ]v?(\d+(?:\.\d+)*))?/i';
+        '/(?<![A-Za-z0-9])(OpenSSL|LibreSSL|BoringSSL|AWS-LC|GnuTLS|wolfSSL|mbedTLS|rustls|Schannel|SecureTransport)'
+        . '(?:[\/ ]v?(\d+)\.(\d+)[0-9.]*(-(?:alpha|beta|dev|pre|rc)[0-9]*)?)?/i';
 
     /**
-     * @return Check[]
+     * @param TlsRuntime $runtime
+     */
+    public function __construct(
+        private readonly TlsRuntime $runtime
+    ) {
+    }
+
+    /**
+     * @inheritDoc
      */
     public function inspect(): array
     {
-        return [
-            $this->evaluateCurl(function_exists('curl_version') ? (curl_version() ?: null) : null),
-            $this->evaluateOpenSslExtension(defined('OPENSSL_VERSION_TEXT') ? OPENSSL_VERSION_TEXT : null),
-            $this->evaluateSodium(defined('SODIUM_LIBRARY_VERSION') ? SODIUM_LIBRARY_VERSION : null),
-        ];
+        return [$this->inspectCurl(), $this->inspectOpenSslExtension()];
     }
 
     /**
-     * @param array|null $curlVersion Result of curl_version()
-     * @return Check
+     * Check the TLS library libcurl uses.
+     *
+     * @return CheckResult
      */
-    public function evaluateCurl(?array $curlVersion): Check
+    private function inspectCurl(): CheckResult
     {
-        $area = 'Outbound TLS (libcurl)';
-        if ($curlVersion === null) {
-            return new Check($area, Check::STATUS_WARN, 'ext-curl is not loaded.');
+        $curl = $this->runtime->getCurlVersion();
+        if ($curl === null) {
+            return new CheckResult(self::AREA_CURL, CheckResult::STATUS_WARN, 'ext-curl is not loaded.');
         }
-        $library = (string)($curlVersion['ssl_version'] ?? '');
+        if ($curl['ssl_version'] === '') {
+            return new CheckResult(
+                self::AREA_CURL,
+                CheckResult::STATUS_WARN,
+                sprintf('libcurl %s was built without a TLS library.', $curl['version'])
+            );
+        }
 
         return $this->evaluateLibrary(
-            $area,
-            $library,
-            sprintf('libcurl %s with %s', $curlVersion['version'] ?? '?', $library !== '' ? $library : 'no TLS library')
+            self::AREA_CURL,
+            // Multi-SSL libcurl builds list their inactive backends in parentheses.
+            trim((string)preg_replace('/\([^)]*\)/', '', $curl['ssl_version'])),
+            sprintf('libcurl %s with %s', $curl['version'], $curl['ssl_version'])
         );
     }
 
     /**
-     * @param string|null $versionText OPENSSL_VERSION_TEXT
-     * @return Check
+     * Check the OpenSSL library behind PHP streams.
+     *
+     * @return CheckResult
      */
-    public function evaluateOpenSslExtension(?string $versionText): Check
+    private function inspectOpenSslExtension(): CheckResult
     {
-        $area = 'Outbound TLS (PHP streams, SOAP)';
+        $versionText = $this->runtime->getOpenSslVersionText();
         if ($versionText === null) {
-            return new Check($area, Check::STATUS_WARN, 'ext-openssl is not loaded.');
+            return new CheckResult(self::AREA_STREAMS, CheckResult::STATUS_WARN, 'ext-openssl is not loaded.');
         }
 
-        return $this->evaluateLibrary($area, $versionText, 'ext-openssl with ' . $versionText);
+        // The constant is the version PHP was compiled against; the library loaded at run time can be newer.
+        return $this->evaluateLibrary(self::AREA_STREAMS, $versionText, 'ext-openssl built against ' . $versionText);
     }
 
     /**
-     * @param string|null $version SODIUM_LIBRARY_VERSION
-     * @return Check
-     */
-    public function evaluateSodium(?string $version): Check
-    {
-        $area = 'Stored-data encryption';
-        if ($version === null) {
-            return new Check($area, Check::STATUS_WARN, 'ext-sodium is not loaded, so ChaCha20-Poly1305 is unavailable.');
-        }
-
-        return new Check(
-            $area,
-            Check::STATUS_PASS,
-            sprintf('libsodium %s. ChaCha20-Poly1305 with a 256-bit key is quantum-safe.', $version)
-        );
-    }
-
-    /**
+     * Judge a TLS library by name and version.
+     *
+     * Only OpenSSL gets a verdict: for the other libraries hybrid key exchange depends on build
+     * options or on versions this check does not track.
+     *
      * @param string $area
      * @param string $libraryText
      * @param string $detail
-     * @return Check
+     * @return CheckResult
      */
-    private function evaluateLibrary(string $area, string $libraryText, string $detail): Check
+    private function evaluateLibrary(string $area, string $libraryText, string $detail): CheckResult
     {
-        // Multi-SSL libcurl builds list their inactive backends in parentheses.
-        $active = trim((string)preg_replace('/\([^)]*\)/', '', $libraryText));
-        if (!preg_match(self::LIBRARY_PATTERN, $active, $match)) {
-            return new Check(
+        if (!preg_match(self::LIBRARY_PATTERN, $libraryText, $match)) {
+            return new CheckResult(
                 $area,
-                Check::STATUS_WARN,
-                $detail . '. Unrecognised TLS library: post-quantum key exchange unknown.'
+                CheckResult::STATUS_INFO,
+                $detail . '. Unrecognised TLS library; post-quantum key exchange not determined.'
             );
         }
-        $library = strtolower($match[1]);
-        $version = $match[2] ?? '';
-
-        if ($library === 'openssl') {
-            if ($version !== '' && version_compare($version, self::OPENSSL_HYBRID_DEFAULT, '>=')) {
-                return new Check($area, Check::STATUS_PASS, $detail . '. Offers hybrid X25519MLKEM768 by default.');
-            }
-
-            return new Check(
+        if (strtolower($match[1]) !== 'openssl') {
+            return new CheckResult(
                 $area,
-                Check::STATUS_WARN,
+                CheckResult::STATUS_INFO,
+                $detail . '. Post-quantum key exchange not determined for this library; check its documentation.'
+            );
+        }
+        if (!isset($match[2], $match[3]) || $match[2] === '') {
+            return new CheckResult($area, CheckResult::STATUS_INFO, $detail . '. OpenSSL version not determined.');
+        }
+
+        $version = [(int)$match[2], (int)$match[3]];
+        if ($version < self::OPENSSL_HYBRID_DEFAULT) {
+            return new CheckResult(
+                $area,
+                CheckResult::STATUS_WARN,
                 $detail . '. Upgrade to OpenSSL 3.5 or later for hybrid post-quantum key exchange.'
             );
         }
-        if ($library === 'boringssl' || $library === 'aws-lc') {
-            return new Check(
+        if ($version === self::OPENSSL_HYBRID_DEFAULT && ($match[4] ?? '') !== '') {
+            return new CheckResult(
                 $area,
-                Check::STATUS_INFO,
-                $detail . '. Supports X25519MLKEM768; whether it is on by default depends on the build.'
+                CheckResult::STATUS_INFO,
+                $detail . '. Pre-release of OpenSSL 3.5; default key exchange not determined.'
             );
         }
 
-        return new Check(
+        return new CheckResult(
             $area,
-            Check::STATUS_WARN,
-            $detail . '. No hybrid post-quantum key exchange by default.'
+            CheckResult::STATUS_PASS,
+            $detail . '. Offers hybrid X25519MLKEM768 by default, unless openssl.cnf restricts the groups.'
         );
     }
 }

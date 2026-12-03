@@ -21,4 +21,124 @@
             </argument>
         </arguments>
     </type>
+    <type name="Magento\EncryptionKey\Model\Readiness\ConfigCiphertextInspector">
+        <arguments>
+            <argument name="structure" xsi:type="object">Magento\Config\Model\Config\Structure\Proxy</argument>
+        </arguments>
+    </type>
+    <virtualType name="Magento\EncryptionKey\Model\Readiness\SalesOrderPaymentCcNumberInspector" type="Magento\EncryptionKey\Model\Readiness\CiphertextColumnInspector">
+        <arguments>
+            <argument name="tableName" xsi:type="string">sales_order_payment</argument>
+            <argument name="column" xsi:type="string">cc_number_enc</argument>
+            <argument name="resourceName" xsi:type="string">sales</argument>
+            <argument name="reEncryptorName" xsi:type="string">sales_order_payment</argument>
+        </arguments>
+    </virtualType>
+    <virtualType name="Magento\EncryptionKey\Model\Readiness\QuotePaymentCcNumberInspector" type="Magento\EncryptionKey\Model\Readiness\CiphertextColumnInspector">
+        <arguments>
+            <argument name="tableName" xsi:type="string">quote_payment</argument>
+            <argument name="column" xsi:type="string">cc_number_enc</argument>
+            <argument name="resourceName" xsi:type="string">checkout</argument>
+        </arguments>
+    </virtualType>
+    <virtualType name="Magento\EncryptionKey\Model\Readiness\QuotePaymentCcCidInspector" type="Magento\EncryptionKey\Model\Readiness\CiphertextColumnInspector">
+        <arguments>
+            <argument name="tableName" xsi:type="string">quote_payment</argument>
+            <argument name="column" xsi:type="string">cc_cid_enc</argument>
+            <argument name="resourceName" xsi:type="string">checkout</argument>
+        </arguments>
+    </virtualType>
+    <virtualType name="Magento\EncryptionKey\Model\Readiness\OauthConsumerSecretInspector" type="Magento\EncryptionKey\Model\Readiness\CiphertextColumnInspector">
+        <arguments>
+            <argument name="tableName" xsi:type="string">oauth_consumer</argument>
+            <argument name="column" xsi:type="string">secret</argument>
+        </arguments>
+    </virtualType>
+    <virtualType name="Magento\EncryptionKey\Model\Readiness\OauthTokenSecretInspector" type="Magento\EncryptionKey\Model\Readiness\CiphertextColumnInspector">
+        <arguments>
+            <argument name="tableName" xsi:type="string">oauth_token</argument>
+            <argument name="column" xsi:type="string">secret</argument>
+            <argument name="filter" xsi:type="array">
+                <item name="type" xsi:type="string">access</item>
+            </argument>
+        </arguments>
+    </virtualType>
+    <virtualType name="Magento\EncryptionKey\Model\Readiness\PaypalCertContentInspector" type="Magento\EncryptionKey\Model\Readiness\CiphertextColumnInspector">
+        <arguments>
+            <argument name="tableName" xsi:type="string">paypal_cert</argument>
+            <argument name="column" xsi:type="string">content</argument>
+        </arguments>
+    </virtualType>
+    <virtualType name="Magento\EncryptionKey\Model\Readiness\CustomerRpTokenInspector" type="Magento\EncryptionKey\Model\Readiness\CiphertextColumnInspector">
+        <arguments>
+            <argument name="tableName" xsi:type="string">customer_entity</argument>
+            <argument name="column" xsi:type="string">rp_token</argument>
+        </arguments>
+    </virtualType>
+    <virtualType name="Magento\EncryptionKey\Model\Readiness\AdminUserRpTokenInspector" type="Magento\EncryptionKey\Model\Readiness\CiphertextColumnInspector">
+        <arguments>
+            <argument name="tableName" xsi:type="string">admin_user</argument>
+            <argument name="column" xsi:type="string">rp_token</argument>
+        </arguments>
+    </virtualType>
+    <virtualType name="Magento\EncryptionKey\Model\Readiness\AdminUserPasswordInspector" type="Magento\EncryptionKey\Model\Readiness\PasswordHashColumnInspector">
+        <arguments>
+            <argument name="tableName" xsi:type="string">admin_user</argument>
+            <argument name="column" xsi:type="string">password</argument>
+            <argument name="outdatedNote" xsi:type="string">Versioned hashes are replaced when the user next logs in.</argument>
+        </arguments>
+    </virtualType>
+    <virtualType name="Magento\EncryptionKey\Model\Readiness\AdminPasswordHistoryInspector" type="Magento\EncryptionKey\Model\Readiness\PasswordHashColumnInspector">
+        <arguments>
+            <argument name="tableName" xsi:type="string">admin_passwords</argument>
+            <argument name="column" xsi:type="string">password_hash</argument>
+            <argument name="outdatedNote" xsi:type="string">Password history rows are never rehashed; a login does not change them.</argument>
+        </arguments>
+    </virtualType>
+    <virtualType name="Magento\EncryptionKey\Model\Readiness\CustomerPasswordInspector" type="Magento\EncryptionKey\Model\Readiness\PasswordHashColumnInspector">
+        <arguments>
+            <argument name="tableName" xsi:type="string">customer_entity</argument>
+            <argument name="column" xsi:type="string">password_hash</argument>
+            <argument name="outdatedNote" xsi:type="string">Versioned hashes are replaced when the customer next logs in. bin/magento customer:hash:upgrade wraps them in Argon2id sooner, but loads and saves every customer.</argument>
+        </arguments>
+    </virtualType>
+    <virtualType name="Magento\EncryptionKey\Model\Readiness\QuotePasswordInspector" type="Magento\EncryptionKey\Model\Readiness\PasswordHashColumnInspector">
+        <arguments>
+            <argument name="tableName" xsi:type="string">quote</argument>
+            <argument name="column" xsi:type="string">password_hash</argument>
+            <argument name="resourceName" xsi:type="string">checkout</argument>
+            <argument name="outdatedNote" xsi:type="string">Quote rows are not rehashed when the customer logs in.</argument>
+        </arguments>
+    </virtualType>
+    <virtualType name="Magento\EncryptionKey\Model\Readiness\ScopeNote" type="Magento\EncryptionKey\Model\Readiness\NoteInspector">
+        <arguments>
+            <argument name="area" xsi:type="string">Not covered</argument>
+            <argument name="detail" xsi:type="string">TLS rows describe the PHP binary that ran this command; PHP-FPM can use another build. Not checked: the key exchange a connection negotiates, clients that pin a TLS version, inbound TLS at the web server or CDN, sales_order_payment.additional_information, and tables of third-party modules. oauth_token.token is stored in plain text by design.</argument>
+        </arguments>
+    </virtualType>
+    <type name="Magento\EncryptionKey\Model\Readiness\InspectorList">
+        <arguments>
+            <argument name="inspectors" xsi:type="array">
+                <item name="tls" xsi:type="object">Magento\EncryptionKey\Model\Readiness\TlsInspector</item>
+                <item name="encryption_keys" xsi:type="object">Magento\EncryptionKey\Model\Readiness\KeyInspector</item>
+                <item name="jwt" xsi:type="object">Magento\EncryptionKey\Model\Readiness\JwtInspector</item>
+                <item name="not_covered" xsi:type="object">Magento\EncryptionKey\Model\Readiness\ScopeNote</item>
+            </argument>
+            <argument name="dataInspectors" xsi:type="array">
+                <item name="core_config_data.value" xsi:type="object">Magento\EncryptionKey\Model\Readiness\ConfigCiphertextInspector</item>
+                <item name="sales_order_payment.cc_number_enc" xsi:type="object">Magento\EncryptionKey\Model\Readiness\SalesOrderPaymentCcNumberInspector</item>
+                <item name="quote_payment.cc_number_enc" xsi:type="object">Magento\EncryptionKey\Model\Readiness\QuotePaymentCcNumberInspector</item>
+                <item name="quote_payment.cc_cid_enc" xsi:type="object">Magento\EncryptionKey\Model\Readiness\QuotePaymentCcCidInspector</item>
+                <item name="oauth_consumer.secret" xsi:type="object">Magento\EncryptionKey\Model\Readiness\OauthConsumerSecretInspector</item>
+                <item name="oauth_token.secret" xsi:type="object">Magento\EncryptionKey\Model\Readiness\OauthTokenSecretInspector</item>
+                <item name="paypal_cert.content" xsi:type="object">Magento\EncryptionKey\Model\Readiness\PaypalCertContentInspector</item>
+                <item name="customer_entity.rp_token" xsi:type="object">Magento\EncryptionKey\Model\Readiness\CustomerRpTokenInspector</item>
+                <item name="admin_user.rp_token" xsi:type="object">Magento\EncryptionKey\Model\Readiness\AdminUserRpTokenInspector</item>
+                <item name="admin_user.password" xsi:type="object">Magento\EncryptionKey\Model\Readiness\AdminUserPasswordInspector</item>
+                <item name="admin_passwords.password_hash" xsi:type="object">Magento\EncryptionKey\Model\Readiness\AdminPasswordHistoryInspector</item>
+                <item name="customer_entity.password_hash" xsi:type="object">Magento\EncryptionKey\Model\Readiness\CustomerPasswordInspector</item>
+                <item name="quote.password_hash" xsi:type="object">Magento\EncryptionKey\Model\Readiness\QuotePasswordInspector</item>
+            </argument>
+        </arguments>
+    </type>
 </config>

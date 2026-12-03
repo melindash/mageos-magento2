@@ -7,11 +7,12 @@ declare(strict_types=1);
 
 namespace Magento\EncryptionKey\Console\Command;
 
-use Magento\EncryptionKey\Model\Readiness\Check;
-use Magento\EncryptionKey\Model\Readiness\StoredDataInspector;
-use Magento\EncryptionKey\Model\Readiness\TlsInspector;
+use Magento\EncryptionKey\Model\Readiness\CheckResult;
+use Magento\EncryptionKey\Model\Readiness\InspectorInterface;
+use Magento\EncryptionKey\Model\Readiness\InspectorList;
 use Magento\Framework\Console\Cli;
 use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Formatter\OutputFormatter;
 use Symfony\Component\Console\Helper\Table;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
@@ -27,12 +28,10 @@ class ReadinessCheckCommand extends Command
     private const OPTION_FAIL_ON_WARN = 'fail-on-warn';
 
     /**
-     * @param TlsInspector $tlsInspector
-     * @param StoredDataInspector $storedDataInspector
+     * @param InspectorList $inspectorList
      */
     public function __construct(
-        private readonly TlsInspector $tlsInspector,
-        private readonly StoredDataInspector $storedDataInspector
+        private readonly InspectorList $inspectorList
     ) {
         parent::__construct();
     }
@@ -49,7 +48,8 @@ class ReadinessCheckCommand extends Command
             self::OPTION_SKIP_DATA,
             null,
             InputOption::VALUE_NONE,
-            'Skip the database scans, which read every row of the password tables.'
+            'Skip the database scans. They read every row of the customer, admin user, order payment, '
+            . 'quote and OAuth tables. Skipped scans are listed and never count as a pass.'
         );
         $this->addOption(
             self::OPTION_FAIL_ON_WARN,
@@ -73,22 +73,37 @@ class ReadinessCheckCommand extends Command
             return Cli::RETURN_FAILURE;
         }
 
-        $checks = [
-            ...$this->tlsInspector->inspect(),
-            ...$this->storedDataInspector->inspect(!$input->getOption(self::OPTION_SKIP_DATA)),
-        ];
-        $warnings = count(array_filter($checks, fn (Check $c) => $c->getStatus() === Check::STATUS_WARN));
-
-        if ($format === 'json') {
-            $output->writeln(
-                (string)json_encode(
-                    array_map(fn (Check $c) => $c->toArray(), $checks),
-                    JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES
+        $results = $this->runInspectors($this->inspectorList->getInspectors());
+        $dataInspectors = $this->inspectorList->getDataInspectors();
+        if ($input->getOption(self::OPTION_SKIP_DATA)) {
+            $results[] = new CheckResult(
+                'Stored data',
+                CheckResult::STATUS_INFO,
+                sprintf(
+                    '%d database scan(s) skipped (--%s): %s. Stored ciphertext and password hashes were not checked.',
+                    count($dataInspectors),
+                    self::OPTION_SKIP_DATA,
+                    implode(', ', array_keys($dataInspectors))
                 )
             );
         } else {
-            $this->renderTable($output, $checks);
-            $output->writeln(sprintf('%d check(s), %d warning(s).', count($checks), $warnings));
+            array_push($results, ...$this->runInspectors($dataInspectors));
+        }
+        $warnings = count(
+            array_filter($results, fn (CheckResult $r): bool => $r->getStatus() === CheckResult::STATUS_WARN)
+        );
+
+        if ($format === 'json') {
+            $output->writeln(
+                json_encode(
+                    array_map(fn (CheckResult $r): array => $r->toArray(), $results),
+                    JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR
+                ),
+                OutputInterface::OUTPUT_RAW
+            );
+        } else {
+            $this->renderTable($output, $results);
+            $output->writeln(sprintf('%d check(s), %d warning(s).', count($results), $warnings));
         }
 
         return $warnings > 0 && $input->getOption(self::OPTION_FAIL_ON_WARN)
@@ -97,23 +112,67 @@ class ReadinessCheckCommand extends Command
     }
 
     /**
+     * Run inspectors, turning a failure into a warning row so the other results still print.
+     *
+     * @param InspectorInterface[] $inspectors keyed by di.xml item name
+     * @return CheckResult[]
+     */
+    private function runInspectors(array $inspectors): array
+    {
+        $results = [];
+        foreach ($inspectors as $name => $inspector) {
+            try {
+                array_push($results, ...$inspector->inspect());
+            } catch (\Throwable $e) {
+                $results[] = new CheckResult(
+                    (string)$name,
+                    CheckResult::STATUS_WARN,
+                    sprintf('Check failed, result unknown: %s: %s', get_class($e), mb_substr($e->getMessage(), 0, 300))
+                );
+            }
+        }
+
+        return $results;
+    }
+
+    /**
+     * Print the results as a table.
+     *
      * @param OutputInterface $output
-     * @param Check[] $checks
+     * @param CheckResult[] $results
      * @return void
      */
-    private function renderTable(OutputInterface $output, array $checks): void
+    private function renderTable(OutputInterface $output, array $results): void
     {
         $styles = [
-            Check::STATUS_PASS => '<info>PASS</info>',
-            Check::STATUS_WARN => '<comment>WARN</comment>',
-            Check::STATUS_INFO => 'INFO',
+            CheckResult::STATUS_PASS => '<info>PASS</info>',
+            CheckResult::STATUS_WARN => '<comment>WARN</comment>',
+            CheckResult::STATUS_INFO => 'INFO',
         ];
         $table = new Table($output);
         $table->setHeaders(['Status', 'Area', 'Detail']);
         $table->setColumnMaxWidth(2, 80);
-        foreach ($checks as $check) {
-            $table->addRow([$styles[$check->getStatus()] ?? $check->getStatus(), $check->getArea(), $check->getDetail()]);
+        foreach ($results as $result) {
+            $table->addRow([
+                $styles[$result->getStatus()] ?? $this->sanitise($result->getStatus()),
+                $this->sanitise($result->getArea()),
+                $this->sanitise($result->getDetail()),
+            ]);
         }
         $table->render();
+    }
+
+    /**
+     * Make text safe for the terminal.
+     *
+     * Details quote configuration values and library version strings, which could carry
+     * escape sequences or console formatting tags.
+     *
+     * @param string $text
+     * @return string
+     */
+    private function sanitise(string $text): string
+    {
+        return OutputFormatter::escape((string)preg_replace('/[\x00-\x1F\x7F]/', ' ', $text));
     }
 }
