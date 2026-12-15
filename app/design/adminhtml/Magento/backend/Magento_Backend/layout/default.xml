@@ -5,7 +5,8 @@
  * All Rights Reserved.
  */
 -->
-<page xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:View/Layout/etc/page_configuration.xsd">
+<page xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:noNamespaceSchemaLocation="urn:magento:framework:View/Layout/etc/page_configuration.xsd">
     <head>
         <meta name="robots" content="NOINDEX,NOFOLLOW"/>
         <css src="jquery/jstree/themes/default/style.css"/>
@@ -20,8 +21,13 @@
         </referenceContainer>
 
         <referenceContainer name="header" htmlClass="page-header row">
-            <container name="header.inner.left" before="-" htmlTag="div" htmlClass="page-header-hgroup col-l-8 col-m-6"/>
-            <container name="header.inner.right" after="header.inner.left" htmlTag="div" htmlClass="page-header-actions col-l-4 col-m-6"/>
+            <container name="header.inner.left" before="-" htmlTag="div"
+                       htmlClass="page-header-hgroup col-xl-8 col-m-6"/>
+            <container name="header.inner.right" after="header.inner.left" htmlTag="div"
+                       htmlClass="page-header-actions col-xl-4 col-m-6">
+                <block class="Magento\Backend\Block\Page\Header" name="menu.shortcuts" after="-"
+                       template="Magento_Backend::page/menu-shortcuts.phtml"/>
+            </container>
         </referenceContainer>
 
         <move element="page.menu" destination="menu.wrapper" />

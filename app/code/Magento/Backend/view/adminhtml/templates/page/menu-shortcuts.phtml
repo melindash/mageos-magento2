@@ -1,0 +1,44 @@
+<?php
+/**
+ * Copyright © Mage-OS. All rights reserved.
+ * See COPYING.txt for license details.
+ */
+declare(strict_types=1);
+
+use Magento\Backend\Block\Page\Header;
+use Magento\Framework\Escaper;
+
+/** @var Header $block */
+/** @var Escaper $escaper */
+?>
+<div class="menu-shortcuts" data-mage-init='{"Magento_Backend/js/menu-shortcuts": {}}'
+     data-user-id="<?= (int) $block->getUser()->getId() ?>">
+    <button type="button" class="menu-shortcuts-trigger" aria-haspopup="dialog"
+            aria-keyshortcuts="Control+k Meta+k" hidden>
+        <?= $escaper->escapeHtml(__('Go to')) ?>
+        <kbd>Ctrl K</kbd>
+    </button>
+    <dialog aria-labelledby="menu-shortcuts-title">
+        <div class="menu-shortcuts-heading">
+            <strong id="menu-shortcuts-title"><?= $escaper->escapeHtml(__('Go to an admin page')) ?></strong>
+            <button type="button" class="menu-shortcuts-close"
+                    aria-label="<?= $escaper->escapeHtmlAttr(__('Close')) ?>">&times;</button>
+        </div>
+        <input type="search" class="admin__control-text" autocomplete="off"
+               aria-label="<?= $escaper->escapeHtmlAttr(__('Search admin pages')) ?>"
+               placeholder="<?= $escaper->escapeHtmlAttr(__('Search by page or menu name')) ?>">
+        <div class="menu-shortcuts-status" role="status"></div>
+        <ul></ul>
+        <template>
+            <li>
+                <a><strong></strong><small></small></a>
+                <button type="button" aria-pressed="false"></button>
+            </li>
+        </template>
+        <div class="menu-shortcuts-help">
+            <span><?= $escaper->escapeHtml(__('Star pages to show them first.')) ?></span>
+            <span><kbd>↑</kbd> <kbd>↓</kbd> <?= $escaper->escapeHtml(__('Move')) ?></span>
+            <span><kbd><?= $escaper->escapeHtml(__('Enter')) ?></kbd> <?= $escaper->escapeHtml(__('Open')) ?></span>
+        </div>
+    </dialog>
+</div>

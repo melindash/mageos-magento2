@@ -1,0 +1,164 @@
+// /**
+//  * Copyright © Mage-OS. All rights reserved.
+//  * See COPYING.txt for license details.
+//  */
+
+.menu-shortcuts {
+    float: right;
+    margin-right: @indent__s;
+
+    kbd {
+        background: @color-mageos-offwhite;
+        border: 1px solid @border__color;
+        border-radius: .4rem;
+        color: @color-mageos-gray;
+        font-family: inherit;
+        font-size: 1.2rem;
+        font-weight: normal;
+        padding: .1rem .5rem;
+    }
+
+    .menu-shortcuts-trigger {
+        background: @color-white;
+        border: 1px solid @border__color;
+        border-radius: .5rem;
+        color: @color-mageos-dark;
+        height: @page-header-action__height;
+        padding: 0 @indent__s;
+
+        &:hover {
+            border-color: @color-mageos-gray;
+        }
+
+        kbd {
+            margin-left: @indent__xs;
+        }
+    }
+
+    dialog {
+        background: @color-white;
+        border: 0;
+        border-radius: 1rem;
+        box-shadow: 0 2rem 6rem fade(@color-blue-dark, 25%);
+        color: @color-mageos-dark;
+        margin: 10vh auto auto;
+        max-height: 80vh;
+        padding: 0;
+        width: 56rem;
+
+        &::backdrop {
+            background: fade(@color-blue-dark, 48%);
+        }
+
+        &[open] {
+            display: flex;
+            flex-direction: column;
+        }
+
+        button {
+            background: transparent;
+            border: 0;
+            color: @color-mageos-gray;
+            font-size: 2.4rem;
+            font-weight: normal;
+            height: 4rem;
+            padding: 0;
+            width: 4rem;
+        }
+
+        input.admin__control-text {
+            border-radius: .5rem;
+            flex-shrink: 0;
+            font-size: 1.6rem;
+            margin: 0 @indent__base;
+            padding: @indent__s;
+            width: auto;
+        }
+    }
+
+    .menu-shortcuts-heading,
+    .menu-shortcuts-help {
+        align-items: center;
+        display: flex;
+        gap: @indent__m;
+        justify-content: space-between;
+        padding: @indent__s @indent__base;
+    }
+
+    .menu-shortcuts-heading {
+        font-size: 1.8rem;
+        padding-right: @indent__s;
+    }
+
+    .menu-shortcuts-status,
+    .menu-shortcuts-help {
+        color: @color-mageos-gray;
+        font-size: 1.3rem;
+        padding: 1.4rem @indent__base;
+    }
+
+    .menu-shortcuts-help {
+        background: @color-mageos-offwhite;
+        border-top: 1px solid @border__color;
+    }
+
+    ul {
+        margin: 0;
+        max-height: 42vh;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        padding: 0 @indent__s @indent__s;
+    }
+
+    li {
+        align-items: center;
+        border-radius: .5rem;
+        display: flex;
+        margin: 0;
+        padding-right: @indent__xs;
+
+        a {
+            color: @color-mageos-dark;
+            flex: 1;
+            overflow-wrap: anywhere;
+            padding: @indent__s;
+            text-decoration: none;
+        }
+
+        small {
+            color: @color-mageos-gray;
+            display: block;
+            font-size: 1.3rem;
+        }
+
+        button {
+            &:before {
+                content: '☆';
+            }
+
+            &[aria-pressed='true']:before {
+                color: @color-phoenix-brown;
+                content: '★';
+            }
+
+            &:hover {
+                background: @color-white;
+                border-radius: 50%;
+                color: @color-phoenix-brown;
+            }
+        }
+    }
+
+    input:focus ~ ul li:first-child,
+    li:focus-within,
+    li:hover {
+        background: @color-lighter-gray;
+        box-shadow: inset .3rem 0 @color-mageos-orange;
+    }
+
+    button:focus-visible,
+    a:focus-visible {
+        outline: 2px solid @color-blue-pure;
+        outline-offset: -2px;
+    }
+}
