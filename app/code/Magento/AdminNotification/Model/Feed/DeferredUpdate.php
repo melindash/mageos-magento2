@@ -7,18 +7,26 @@ declare(strict_types=1);
 
 namespace Magento\AdminNotification\Model\Feed;
 
+use Magento\AdminNotification\Model\Feed;
+use Magento\Backend\App\ConfigInterface;
+use Magento\Framework\Lock\LockManagerInterface;
+use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
 use Magento\Framework\Profiler;
 use Psr\Log\LoggerInterface;
 
 /**
- * Feed updates held until the response has been sent to the browser.
+ * Feed checks held until the admin response has been sent to the browser.
  */
-class DeferredUpdate
+class DeferredUpdate implements ResetAfterRequestInterface
 {
+    public const XML_DEFER_UPDATE_PATH = 'system/adminnotification/defer_update';
+
+    private const LOCK_PREFIX = 'adminnotification_feed_';
+
     /**
-     * @var callable[]
+     * @var Feed[]
      */
-    private array $updates = [];
+    private array $feeds = [];
 
     /**
      * @var bool
@@ -26,98 +34,178 @@ class DeferredUpdate
     private bool $shutdownRegistered = false;
 
     /**
-     * @var bool
-     */
-    private bool $running = false;
-
-    /**
+     * @param ConfigInterface $backendConfig
+     * @param LockManagerInterface $lockManager
      * @param LoggerInterface $logger
      */
     public function __construct(
+        private readonly ConfigInterface $backendConfig,
+        private readonly LockManagerInterface $lockManager,
         private readonly LoggerInterface $logger
     ) {
     }
 
     /**
-     * Whether updates can run after the response is sent
+     * Queue the feed check to run after the response, if it is due and the server can end the response early
      *
-     * The profiler prints its report when its driver is destroyed, after shutdown functions run, so ending the
-     * response first would drop that report.
-     *
-     * @return bool
+     * @param Feed $feed
+     * @return bool False when the caller should check the feed now
      */
-    public function isAvailable(): bool
+    public function defer(Feed $feed): bool
     {
-        return $this->canEndResponseEarly() && !Profiler::isEnabled();
-    }
+        if (!$this->backendConfig->isSetFlag(self::XML_DEFER_UPDATE_PATH)
+            || !$this->canEndResponseEarly()
+            || !$this->isDue($feed)
+        ) {
+            return false;
+        }
 
-    /**
-     * Whether queued updates are running now
-     *
-     * @return bool
-     */
-    public function isRunning(): bool
-    {
-        return $this->running;
-    }
-
-    /**
-     * Queue an update to run after the response is sent
-     *
-     * @param callable $update
-     * @return void
-     */
-    public function add(callable $update): void
-    {
-        $this->updates[] = $update;
+        $this->feeds[$this->lockName($feed)] = $feed;
         if (!$this->shutdownRegistered) {
             $this->shutdownRegistered = true;
             $this->registerShutdown();
         }
+        return true;
     }
 
     /**
-     * End the response, then run the queued updates
+     * @inheritdoc
+     */
+    public function _resetState(): void
+    {
+        $this->feeds = [];
+        $this->shutdownRegistered = false;
+    }
+
+    /**
+     * End the response, then check the queued feeds
+     *
+     * Private because calling it mid-request would end the response early.
      *
      * @return void
      */
-    public function run(): void
+    private function run(): void
     {
-        if (!$this->updates) {
+        if (!$this->feeds) {
             return;
         }
-        $updates = $this->updates;
-        $this->updates = [];
+        $feeds = $this->feeds;
+        $this->feeds = [];
 
         $this->finishResponse();
-        $this->running = true;
-        try {
-            foreach ($updates as $update) {
-                try {
-                    $update();
-                } catch (\Throwable $e) {
-                    // The page is already sent, so a failed update can only be logged.
-                    $this->logger->error(
-                        'Admin notification feed update failed: ' . $e->getMessage(),
-                        ['exception' => $e]
-                    );
-                }
-            }
-        } finally {
-            $this->running = false;
+        foreach ($feeds as $lockName => $feed) {
+            $this->checkUnderLock($feed, $lockName);
         }
     }
 
     /**
-     * Whether the SAPI can send the response before the script ends
+     * Check one feed unless another request is already checking it
      *
-     * Only PHP-FPM provides this.
+     * The lock is taken here rather than when queueing, so a worker that dies before shutdown holds no lock.
+     * Requests that queued the same feed and get the lock after the first check see it as not due and fetch nothing.
+     *
+     * @param Feed $feed
+     * @param string $lockName
+     * @return void
+     */
+    private function checkUnderLock(Feed $feed, string $lockName): void
+    {
+        try {
+            $locked = $this->lockManager->lock($lockName, 0);
+        } catch (\Throwable $e) {
+            // An unreachable lock backend must not stop the feed; at worst two requests fetch it.
+            $this->logger->warning('Admin notification feed lock failed: ' . $e->getMessage(), ['exception' => $e]);
+            $locked = null;
+        }
+        if ($locked === false) {
+            return;
+        }
+
+        try {
+            $feed->checkUpdate();
+        } catch (\Throwable $e) {
+            $this->logger->error('Admin notification feed check failed: ' . $e->getMessage(), ['exception' => $e]);
+            $this->postpone($feed);
+        } finally {
+            if ($locked) {
+                $this->unlock($lockName);
+            }
+        }
+    }
+
+    /**
+     * Release the lock without letting a failing backend skip the remaining queued feeds
+     *
+     * @param string $lockName
+     * @return void
+     */
+    private function unlock(string $lockName): void
+    {
+        try {
+            $this->lockManager->unlock($lockName);
+        } catch (\Throwable $e) {
+            $this->logger->warning('Admin notification feed unlock failed: ' . $e->getMessage(), ['exception' => $e]);
+        }
+    }
+
+    /**
+     * Wait one update period after a failed check
+     *
+     * The failure is no longer visible on the page, so retrying on every admin request would repeat it unseen.
+     *
+     * @param Feed $feed
+     * @return void
+     */
+    private function postpone(Feed $feed): void
+    {
+        try {
+            $feed->setLastUpdate();
+        } catch (\Throwable $e) {
+            $this->logger->error(
+                'Admin notification feed last-check update failed: ' . $e->getMessage(),
+                ['exception' => $e]
+            );
+        }
+    }
+
+    /**
+     * Whether the feed would fetch now
+     *
+     * Must match the guard at the start of Feed::checkUpdate(). Calling the feed's own getters keeps subclasses
+     * that change the period or the last-check storage working.
+     *
+     * @param Feed $feed
+     * @return bool
+     */
+    private function isDue(Feed $feed): bool
+    {
+        return (int)$feed->getFrequency() + (int)$feed->getLastUpdate() <= time();
+    }
+
+    /**
+     * Lock per feed class and URL, so virtual types of one class do not block each other
+     *
+     * @param Feed $feed
+     * @return string
+     */
+    private function lockName(Feed $feed): string
+    {
+        return self::LOCK_PREFIX . hash('xxh3', $feed::class . '|' . $feed->getFeedUrl());
+    }
+
+    /**
+     * Whether the response can be sent before shutdown functions run
+     *
+     * Only PHP-FPM runs shutdown functions once per request after fastcgi_finish_request(). Worker-mode servers
+     * keep the process alive between requests, so shutdown would come much later. The profiler prints its report
+     * when its driver is destroyed, after shutdown functions run, so ending the response first would drop it.
      *
      * @return bool
      */
-    protected function canEndResponseEarly(): bool
+    private function canEndResponseEarly(): bool
     {
-        return function_exists('fastcgi_finish_request');
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction
+        return php_sapi_name() === 'fpm-fcgi' && !Profiler::isEnabled();
     }
 
     /**
@@ -129,7 +217,7 @@ class DeferredUpdate
      *
      * @return void
      */
-    protected function registerShutdown(): void
+    private function registerShutdown(): void
     {
         $deferredUpdate = \WeakReference::create($this);
         // phpcs:ignore Magento2.Functions.DiscouragedFunction
@@ -144,23 +232,30 @@ class DeferredUpdate
      * Release the session lock and send the response before any network call
      *
      * The session manager normally closes the session in its own, earlier shutdown function; closing it here
-     * covers a session started after that. Ending the New Relic transaction keeps the feed fetch out of the
-     * admin request's recorded duration.
+     * covers a session started after that. The New Relic transaction is ended so the fetch stays out of the admin
+     * request's duration, then a background transaction records the fetch itself. That transaction reports under
+     * the newrelic.appname ini value, not a per-area name set at runtime, and is skipped when the ini value is empty
+     * because starting a transaction needs an app name.
      *
      * @return void
      */
-    protected function finishResponse(): void
+    private function finishResponse(): void
     {
         // phpcs:ignore Magento2.Functions.DiscouragedFunction
         if (session_status() === PHP_SESSION_ACTIVE) {
             // phpcs:ignore Magento2.Functions.DiscouragedFunction
             session_write_close();
         }
-        if (function_exists('newrelic_end_transaction')) {
+        $newRelic = extension_loaded('newrelic');
+        if ($newRelic) {
             newrelic_end_transaction();
         }
-        if ($this->canEndResponseEarly()) {
-            fastcgi_finish_request();
+        fastcgi_finish_request();
+        $appName = $newRelic ? (string)ini_get('newrelic.appname') : '';
+        if ($appName !== '') {
+            newrelic_start_transaction($appName);
+            newrelic_background_job(true);
+            newrelic_name_transaction('AdminNotification/FeedCheck');
         }
     }
 }

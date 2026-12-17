@@ -5,6 +5,8 @@
  */
 namespace Magento\AdminNotification\Observer;
 
+use Magento\AdminNotification\Model\Feed\DeferredUpdate;
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\Event\ObserverInterface;
 
 /**
@@ -24,15 +26,23 @@ class PredispatchAdminActionControllerObserver implements ObserverInterface
     protected $_backendAuthSession;
 
     /**
+     * @var DeferredUpdate|null
+     */
+    private ?DeferredUpdate $deferredUpdate = null;
+
+    /**
      * @param \Magento\AdminNotification\Model\FeedFactory $feedFactory
      * @param \Magento\Backend\Model\Auth\Session $backendAuthSession
+     * @param DeferredUpdate|null $deferredUpdate
      */
     public function __construct(
         \Magento\AdminNotification\Model\FeedFactory $feedFactory,
-        \Magento\Backend\Model\Auth\Session $backendAuthSession
+        \Magento\Backend\Model\Auth\Session $backendAuthSession,
+        ?DeferredUpdate $deferredUpdate = null
     ) {
         $this->_feedFactory = $feedFactory;
         $this->_backendAuthSession = $backendAuthSession;
+        $this->deferredUpdate = $deferredUpdate ?? ObjectManager::getInstance()->get(DeferredUpdate::class);
     }
 
     /**
@@ -47,7 +57,9 @@ class PredispatchAdminActionControllerObserver implements ObserverInterface
         if ($this->_backendAuthSession->isLoggedIn()) {
             $feedModel = $this->_feedFactory->create();
             /* @var $feedModel \Magento\AdminNotification\Model\Feed */
-            $feedModel->checkUpdate();
+            if ($this->deferredUpdate?->defer($feedModel) !== true) {
+                $feedModel->checkUpdate();
+            }
         }
     }
 }

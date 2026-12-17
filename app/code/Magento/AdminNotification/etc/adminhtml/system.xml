@@ -18,14 +18,15 @@
                     <label>Update Frequency</label>
                     <source_model>Magento\AdminNotification\Model\Config\Source\Frequency</source_model>
                 </field>
-                <field id="defer_update" translate="label comment" type="select" sortOrder="3" showInDefault="1" canRestore="1">
-                    <label>Get Feed After the Page Loads</label>
-                    <comment>Checks the feed after the admin page has been sent, so the check never delays a page. Needs PHP-FPM; on other servers the feed is checked during the page request.</comment>
-                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
-                </field>
-                <field id="last_update" translate="label" type="label" sortOrder="4" showInDefault="1">
+                <field id="last_update" translate="label" type="label" sortOrder="3" showInDefault="1">
                     <label>Last Update</label>
                     <frontend_model>Magento\Config\Block\System\Config\Form\Field\Notification</frontend_model>
+                </field>
+                <field id="defer_update" translate="label comment" type="select" sortOrder="5"
+                       showInDefault="1" canRestore="1">
+                    <label>Get Feed After the Page Loads</label>
+                    <comment>Sends the page before checking the feed. Needs PHP-FPM with the profiler off.</comment>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
                 </field>
             </group>
         </section>

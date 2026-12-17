@@ -23,7 +23,4 @@
             </argument>
         </arguments>
     </type>
-    <type name="Magento\AdminNotification\Model\Feed">
-        <plugin name="defer_feed_update" type="Magento\AdminNotification\Plugin\DeferFeedUpdate"/>
-    </type>
 </config>

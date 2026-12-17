@@ -44,7 +44,7 @@ Close,Close
 "Use HTTPS to Get Feed","Use HTTPS to Get Feed"
 "Update Frequency","Update Frequency"
 "Get Feed After the Page Loads","Get Feed After the Page Loads"
-"Checks the feed after the admin page has been sent, so the check never delays a page. Needs PHP-FPM; on other servers the feed is checked during the page request.","Checks the feed after the admin page has been sent, so the check never delays a page. Needs PHP-FPM; on other servers the feed is checked during the page request."
+"Sends the page before checking the feed. Needs PHP-FPM with the profiler off.","Sends the page before checking the feed. Needs PHP-FPM with the profiler off."
 "Last Update","Last Update"
 Severity,Severity
 "Date Added","Date Added"

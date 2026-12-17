@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace Magento\AdminNotification\Test\Unit\Observer;
 
 use Magento\AdminNotification\Model\Feed;
+use Magento\AdminNotification\Model\Feed\DeferredUpdate;
 use Magento\AdminNotification\Model\FeedFactory;
 use Magento\AdminNotification\Observer\PredispatchAdminActionControllerObserver;
 use Magento\Backend\Model\Auth\Session;
@@ -86,6 +87,7 @@ class PredispatchAdminActionControllerObserverTest extends TestCase
             [
                 '_feedFactory' => $this->feedFactoryMock,
                 '_backendAuthSession' => $this->backendAuthSessionMock,
+                'deferredUpdate' => $this->createStub(DeferredUpdate::class),
             ]
         );
     }
@@ -132,5 +134,45 @@ class PredispatchAdminActionControllerObserverTest extends TestCase
             ->method('checkUpdate');
 
         $this->observer->execute($this->observerMock);
+    }
+
+    /**
+     * Test observer leaves the feed check to the deferred queue when it accepts it
+     */
+    public function testPredispatchObserverDefersFeedCheck(): void
+    {
+        $this->backendAuthSessionMock->expects($this->once())->method('isLoggedIn')
+            ->willReturn(self::STATUS_ADMIN_LOGGED_IN);
+        $this->feedFactoryMock->expects($this->once())->method('create')->willReturn($this->feedMock);
+        $deferredUpdate = $this->createMock(DeferredUpdate::class);
+        $deferredUpdate->expects($this->once())->method('defer')->with($this->feedMock)->willReturn(true);
+        $this->feedMock->expects($this->never())->method('checkUpdate');
+
+        $observer = new PredispatchAdminActionControllerObserver(
+            $this->feedFactoryMock,
+            $this->backendAuthSessionMock,
+            $deferredUpdate
+        );
+        $observer->execute($this->observerMock);
+    }
+
+    /**
+     * Test observer checks the feed during the request when the deferred queue declines it
+     */
+    public function testPredispatchObserverChecksFeedWhenNotDeferred(): void
+    {
+        $this->backendAuthSessionMock->expects($this->once())->method('isLoggedIn')
+            ->willReturn(self::STATUS_ADMIN_LOGGED_IN);
+        $this->feedFactoryMock->expects($this->once())->method('create')->willReturn($this->feedMock);
+        $deferredUpdate = $this->createMock(DeferredUpdate::class);
+        $deferredUpdate->expects($this->once())->method('defer')->with($this->feedMock)->willReturn(false);
+        $this->feedMock->expects($this->once())->method('checkUpdate')->willReturn($this->feedMock);
+
+        $observer = new PredispatchAdminActionControllerObserver(
+            $this->feedFactoryMock,
+            $this->backendAuthSessionMock,
+            $deferredUpdate
+        );
+        $observer->execute($this->observerMock);
     }
 }
