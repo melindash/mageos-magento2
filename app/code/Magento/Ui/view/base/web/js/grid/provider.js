@@ -169,6 +169,11 @@ define([
          * @param {Object} data - Retrieved data object.
          */
         onReload: function (data) {
+            // The admin AJAX completion handler performs the session redirect.
+            if (data.ajaxExpired && data.ajaxRedirect) {
+                return;
+            }
+
             this.firstLoad = false;
             this.set('lastError', false);
             this.setData(data)

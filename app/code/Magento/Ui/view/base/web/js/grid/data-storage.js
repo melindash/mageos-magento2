@@ -279,6 +279,10 @@ define([
          * @param {Object} data - Response data.
          */
         onRequestComplete: function (params, data) {
+            if (data.ajaxExpired && data.ajaxRedirect) {
+                return;
+            }
+
             this.updateData(data.items);
 
             if (this.cacheRequests) {

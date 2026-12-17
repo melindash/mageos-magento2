@@ -63,6 +63,34 @@ define(['squire', 'underscore'], function (Squire, _) {
                 expect(storage.requestConfig.method).toEqual('PATCH');
             });
         });
+        describe('"onReload" method', function () {
+            it('leaves session expiry to the admin redirect handler without publishing missing rows', function () {
+                model.set = jasmine.createSpy();
+                model.setData = jasmine.createSpy().and.returnValue(model);
+                model.trigger = jasmine.createSpy();
+                model.reload = jasmine.createSpy();
+                model.triggerDataReload = true;
+
+                model.onReload({ajaxExpired: 1, ajaxRedirect: '/admin/'});
+
+                expect(model.setData).not.toHaveBeenCalled();
+                expect(model.trigger).not.toHaveBeenCalled();
+                expect(model.reload).not.toHaveBeenCalled();
+            });
+
+            it('still publishes a successful empty grid response', function () {
+                var data = {items: [], totalRecords: 0};
+
+                model.set = jasmine.createSpy();
+                model.setData = jasmine.createSpy().and.returnValue(model);
+                model.trigger = jasmine.createSpy();
+
+                model.onReload(data);
+
+                expect(model.setData).toHaveBeenCalledWith(data);
+                expect(model.trigger).toHaveBeenCalledWith('reloaded');
+            });
+        });
         describe('"onError" method', function () {
             it('test onError.', function () {
                 model.trigger = jasmine.createSpy();

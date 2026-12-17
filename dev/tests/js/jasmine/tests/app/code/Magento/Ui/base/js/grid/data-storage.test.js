@@ -489,6 +489,16 @@ define([
 
         describe('"onRequestComplete" method', function () {
 
+            it('does not cache a session expiry response as an empty grid', function () {
+                var model = new DataStorage();
+
+                spyOn(model, 'updateData');
+                spyOn(model, 'cacheRequest');
+                model.onRequestComplete({}, {ajaxExpired: 1, ajaxRedirect: '/admin/'});
+                expect(model.updateData).not.toHaveBeenCalled();
+                expect(model.cacheRequest).not.toHaveBeenCalled();
+            });
+
             it('updates data and does not cache the request if caching is disabled', function () {
                 var model = new DataStorage({
                         cacheRequests: false
